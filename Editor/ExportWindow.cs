@@ -31,6 +31,7 @@ namespace VRChatToSbox
         private bool exportBlendShapes = true;
         private bool applyDefaultToggles = true;
         private bool updateProjectFiles;
+        private bool takePicture = true;
         private int maxTextureSize = 2048;
         private ExportReport report;
         private Vector2 scroll;
@@ -135,6 +136,8 @@ namespace VRChatToSbox
             applyDefaultToggles = EditorGUILayout.ToggleLeft( new GUIContent( "Apply the avatar's default toggles",
                 "Plays the FX controller to its resting state on the copy, so the outfit exported is the one the avatar loads with in VRChat. Off exports everything that is enabled in the scene." ), applyDefaultToggles );
             exportBlendShapes = EditorGUILayout.ToggleLeft( new GUIContent( "Export blend shapes", "Visemes, blinking and every other blend shape, as morphs." ), exportBlendShapes );
+            takePicture = EditorGUILayout.ToggleLeft( new GUIContent( "Take a picture of the avatar",
+                "A 512 pixel picture of the built avatar that a game shows in its menus. It is written next to the avatar, or sent to the avatar server with it." ), takePicture );
             maxTextureSize = EditorGUILayout.IntPopup( "Largest texture", maxTextureSize, TextureSizes.Select( s => s.ToString() ).ToArray(), TextureSizes );
 
             if ( destination == 0 )
@@ -350,6 +353,7 @@ namespace VRChatToSbox
                 ApplyDefaultToggles = applyDefaultToggles,
                 MaxTextureSize = maxTextureSize,
                 UpdateProjectFiles = updateProjectFiles,
+                TakePicture = takePicture,
             };
 
             if ( destination == 1 )

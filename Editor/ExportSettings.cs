@@ -40,6 +40,12 @@ namespace VRChatToSbox
         /// <summary>When set, only the blend shapes with these names are exported.</summary>
         [NonSerialized] public HashSet<string> BlendShapeFilter;
 
+        /// <summary>
+        /// Take a picture of the avatar for a game's menus: <see cref="AvatarPicture.FileName"/> next to an avatar written
+        /// into an s&amp;box project, or sent to the avatar server after the avatar.
+        /// </summary>
+        public bool TakePicture = true;
+
         /// <summary>Blend shapes that move no vertex further than this (in metres) are dropped.</summary>
         public float BlendShapeEpsilon = 0.00001f;
 

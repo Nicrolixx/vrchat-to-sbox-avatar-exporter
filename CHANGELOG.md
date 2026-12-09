@@ -19,6 +19,10 @@ The window's Avatar server tab compiles but was not clicked through.
   black, nearly transparent pixel. Cutout parts without a main texture vanished and masks read as zero (no specular,
   rim light or matcap). The exporter now writes a 4×4 PNG of the colour. Export again to get the fix.
 - Tangents are made perpendicular to their normals.
+- **Picture of the avatar**: each export takes a 512×512 picture of the built avatar, arms lowered, for a game's
+  menus. It is written as `thumbnail.png` beside the avatar, or sent to the avatar server after the upload
+  (`PUT /v1/avatars/{id}/thumbnail`, JPEG). "Take a picture of the avatar" in the window, `-avatarNoPicture` on the
+  command line. Checked in batch mode with the test avatar, both ways.
 
 ### s&box runtime
 

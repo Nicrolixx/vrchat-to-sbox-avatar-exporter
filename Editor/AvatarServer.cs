@@ -262,6 +262,14 @@ namespace VRChatToSbox
             return reply;
         }
 
+        /// <summary>
+        /// Sends the picture menus show for an avatar of the linked player: a PNG or JPEG file. It replaces the one before.
+        /// </summary>
+        public static void SetPicture( string url, string avatarId, byte[] picture, string contentType )
+        {
+            Send( url, "PUT", "/v1/avatars/" + UnityWebRequest.EscapeURL( avatarId ) + "/thumbnail", RequireToken( url ), picture, contentType, null );
+        }
+
         private static string RequireToken( string url )
         {
             return Token( url ) ?? throw new AvatarServerException( "This Unity is not linked to the avatar server yet.", "no_session" );

@@ -7,7 +7,7 @@ the window does and writes the same report.
 Unity.exe -batchmode -projectPath <unity project> -executeMethod VRChatToSbox.BatchExport.Run
     -avatarScene "Assets/Scene.unity" -avatarObject "Avatar name" -avatarOut "<s&box project folder>"
     [-avatarName name] [-avatarReport report.txt] [-avatarNoBuild] [-avatarNoToggles] [-avatarOptimizers]
-    [-avatarMaxTexture 2048] [-avatarUpdateProjectFiles] [-logFile export.log]
+    [-avatarMaxTexture 2048] [-avatarUpdateProjectFiles] [-avatarNoPicture] [-logFile export.log]
 ```
 
 In place of `-avatarOut`, `-avatarBundle <file>` writes the avatar as one [bundle](bundle-format.md), and
@@ -35,6 +35,7 @@ closes Unity itself once the export is over.
 | `-avatarOptimizers` | no | Lets avatar optimizers run on the copy |
 | `-avatarMaxTexture <size>` | no | Largest texture size, in pixels. Default 2048 |
 | `-avatarUpdateProjectFiles` | no | Replaces the toon shader and the avatar code in the s&box project when they differ from the package's |
+| `-avatarNoPicture` | no | Takes no picture of the avatar (the window's "Take a picture of the avatar", off) |
 
 Unity's own arguments that matter here:
 

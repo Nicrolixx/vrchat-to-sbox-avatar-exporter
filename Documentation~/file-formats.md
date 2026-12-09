@@ -11,7 +11,8 @@ What the avatar exporter writes into an s&box project and what each file contain
 │   ├── <name>.vmdl           the model description, points at the .dmx
 │   ├── <name>.dmx            meshes, skeleton, weights and blend shapes (Valve DMX, text)
 │   ├── materials/*.vmat      one material per Unity material
-│   └── textures/*            the textures the materials use
+│   ├── textures/*            the textures the materials use
+│   └── thumbnail.png         a 512×512 picture of the avatar for a game's menus (unless turned off)
 └── shaders/avatar/vrc_toon.shader   installed by the first export
 ```
 

@@ -87,6 +87,7 @@ Step by step, with what to check at each stage: [Getting started](Documentation~
 | Let avatar optimizers run | off | d4rk Avatar Optimizer, AAO and TexTransTool merge meshes and rewrite shaders, which hides the Poiyomi properties from the conversion. Off removes their components from the copy |
 | Apply the avatar's default toggles | on | Plays the FX controller for a few seconds with every parameter at its default (from the expression parameters), so objects, blend shapes and material slots end where a fresh load of the avatar in VRChat leaves them. Off exports everything that is enabled in the scene |
 | Export blend shapes | on | Visemes, blinking and every other blend shape, as morphs |
+| Take a picture of the avatar | on | A 512×512 picture of the built avatar, arms lowered, that a game shows in its menus: `thumbnail.png` beside the avatar in an s&box project, or a JPEG sent to the avatar server after the upload. A picture that cannot be taken or sent is a warning, never a failed export |
 | Largest texture | 2048 | Larger textures are scaled down |
 | Update the toon shader and avatar code in the project | off | Replaces the shader and `Code/Avatar/` in the s&box project with this package's copies when they differ. Off, they are only installed when missing |
 
@@ -96,7 +97,7 @@ Step by step, with what to check at each stage: [Getting started](Documentation~
 Unity.exe -batchmode -projectPath <unity project> -executeMethod VRChatToSbox.BatchExport.Run
     -avatarScene "Assets/Scene.unity" -avatarObject "Avatar name" -avatarOut "<s&box project folder>"
     [-avatarName name] [-avatarReport report.txt] [-avatarNoBuild] [-avatarNoToggles] [-avatarOptimizers]
-    [-avatarMaxTexture 2048] [-avatarUpdateProjectFiles] [-logFile export.log]
+    [-avatarMaxTexture 2048] [-avatarUpdateProjectFiles] [-avatarNoPicture] [-logFile export.log]
 ```
 
 Do not add `-nographics`: textures are read back through the graphics device. Every argument is described in

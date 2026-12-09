@@ -28,6 +28,8 @@ Tools > VRChat to s&box > Export Avatar, tab **Avatar server**.
    the last choice for each avatar name.
 4. **Name players see** and **Who may wear it** (private: only you; public: anyone who has its number).
 5. **Export and upload.** The report ends with the avatar's number: that is what you give the game to wear it.
+   Unless "Take a picture of the avatar" is off, a 512×512 JPEG picture of the avatar is sent after it, for the
+   game's menus. A server that refuses the picture leaves a warning; the avatar is uploaded all the same.
 
 The bundle is written to the Unity project's `Temp` folder and deleted as soon as the upload ends, whether it
 worked or not.
@@ -72,6 +74,7 @@ person>"}` with a 4xx status. The exporter never follows redirects.
 | `GET /v1/avatars/mine` | `Authorization: Bearer <token>` | `{avatars: [{id, name, visibility, version, size, disabled, disabledReason, triangles}]}` |
 | `POST /v1/avatars?name=&visibility=` | The token; the bundle as the raw body (`application/octet-stream`) | The new avatar, same fields |
 | `PUT /v1/avatars/{id}?name=&visibility=` | The same | The avatar, with its next version |
+| `PUT /v1/avatars/{id}/thumbnail` | The token; the picture as the raw body (`image/jpeg`, 512×512) | Anything 2xx. Sent after each upload; it replaces the picture before |
 | `DELETE /v1/sessions/current` | The token | Anything: the token is forgotten |
 
 Error codes the exporter treats specially: `no_session` (the link ran out or was undone: it asks to link again) and

@@ -92,7 +92,12 @@ namespace VRChatToSbox
                 if ( bundle )
                 {
                     WriteBundle( settings, data, model, report );
-                    if ( upload && report.Success ) Upload( settings, report );
+                    if ( upload && report.Success )
+                    {
+                        Progress( "Taking a picture of the avatar", 0.9f );
+                        Upload( settings, report, settings.TakePicture ? AvatarPicture.AsJpeg( AvatarPicture.Take( copy, report ) ) : null );
+                    }
+
                     return report;
                 }
 
@@ -112,6 +117,16 @@ namespace VRChatToSbox
                 WriteText( Path.Combine( folder, name + ".vmdl" ), VmdlWriter.Build( relative + "/" + name + ".dmx", remaps, visemes ) );
 
                 WriteText( Path.Combine( folder, name + AvatarExtension ), data.ToJson( model, relative + "/" + name + ".vmdl", settings.Avatar.name, report ) );
+
+                // An earlier export's picture does not stay next to an avatar that may look different now
+                var picturePath = Path.Combine( folder, AvatarPicture.FileName );
+                if ( File.Exists( picturePath ) ) File.Delete( picturePath );
+                if ( settings.TakePicture )
+                {
+                    Progress( "Taking a picture of the avatar", 0.9f );
+                    var picture = AvatarPicture.Take( copy, report );
+                    if ( picture != null ) File.WriteAllBytes( picturePath, picture );
+                }
 
                 Progress( "Finishing", 0.95f );
                 InstallProjectFiles( settings, report );
@@ -142,7 +157,7 @@ namespace VRChatToSbox
             return report;
         }
 
-        private static void Upload( ExportSettings settings, ExportReport report )
+        private static void Upload( ExportSettings settings, ExportReport report, byte[] picture )
         {
             report.Success = false;
 
@@ -182,6 +197,20 @@ namespace VRChatToSbox
                 AvatarServer.RememberAvatar( settings.ServerUrl, settings.AvatarName, uploaded.id );
                 report.Info( $"Uploaded to '{info.Name}' as avatar {uploaded.id}, version {uploaded.version} ({uploaded.visibility})." );
                 report.Success = report.Errors.Count == 0;
+
+                // The avatar is on the server whatever happens to its picture
+                if ( picture != null )
+                {
+                    try
+                    {
+                        AvatarServer.SetPicture( settings.ServerUrl, uploaded.id, picture, "image/jpeg" );
+                        report.Info( "A picture of the avatar was sent with it." );
+                    }
+                    catch ( AvatarServerException e )
+                    {
+                        report.Warn( "The avatar was uploaded without its picture: " + e.Message );
+                    }
+                }
             }
             catch ( OperationCanceledException )
             {

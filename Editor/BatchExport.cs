@@ -15,6 +15,7 @@ namespace VRChatToSbox
     /// Unity.exe -batchmode -projectPath &lt;project&gt; -executeMethod VRChatToSbox.BatchExport.Run
     ///     -avatarScene Assets/Scene.unity -avatarObject "Avatar name" -avatarOut &lt;s&amp;box project or its Assets folder&gt;
     ///     [-avatarName name] [-avatarReport report.txt] [-avatarNoBuild] [-avatarNoToggles] [-avatarOptimizers] [-avatarMaxTexture 2048]
+    ///     [-avatarNoPicture]
     ///
     /// With -avatarBundle &lt;file&gt; in place of -avatarOut, the avatar is written as one bundle for an avatar server.
     /// With -avatarServer &lt;address&gt; it is sent there, as the player the export window linked this Unity as or with the
@@ -98,6 +99,7 @@ namespace VRChatToSbox
                 RunOptimizers = Flag( "-avatarOptimizers" ),
                 ApplyDefaultToggles = !Flag( "-avatarNoToggles" ),
                 UpdateProjectFiles = Flag( "-avatarUpdateProjectFiles" ),
+                TakePicture = !Flag( "-avatarNoPicture" ),
                 BundlePath = bundlePath,
                 ServerUrl = server,
                 ServerAvatarId = Argument( "-avatarServerAvatar" ),
