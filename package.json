@@ -1,0 +1,20 @@
+{
+  "name": "com.frenchcorner.vrchat-to-sbox-avatar-exporter",
+  "displayName": "VRChat to s&box Avatar Exporter",
+  "version": "0.1.0",
+  "unity": "2022.3",
+  "description": "Exports a VRChat avatar to an s&box project: the mesh, skeleton and blend shapes as a model, Poiyomi Toon materials converted to the VRC Toon shader for the Borealis renderer, PhysBones and colliders, visemes and eyelids. Runs VRCFury and the other VRChat build tools on a copy first. Editor only; your avatar and your project's assets are not changed.",
+  "keywords": ["vrchat", "sbox", "avatar", "exporter", "poiyomi", "physbones", "vrcfury"],
+  "author": {
+    "name": "frenchcorner",
+    "url": "https://github.com/Nicrolixx"
+  },
+  "license": "MIT",
+  "documentationUrl": "https://github.com/Nicrolixx/vrchat-to-sbox-avatar-exporter#readme",
+  "changelogUrl": "https://github.com/Nicrolixx/vrchat-to-sbox-avatar-exporter/blob/main/CHANGELOG.md",
+  "licensesUrl": "https://github.com/Nicrolixx/vrchat-to-sbox-avatar-exporter/blob/main/LICENSE.md",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nicrolixx/vrchat-to-sbox-avatar-exporter.git"
+  }
+}

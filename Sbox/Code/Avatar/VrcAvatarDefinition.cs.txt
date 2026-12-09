@@ -1,0 +1,166 @@
+/// <summary>
+/// A VRChat avatar exported from Unity by the VRChat to s&amp;box avatar exporter: its model, which of its bones is
+/// which, its lip sync and eyelid morphs and its PhysBones.
+///
+/// The exporter writes the file. Points and directions in it are in the model's space with the avatar at rest.
+/// </summary>
+[AssetType( Name = "VRChat Avatar", Extension = "vrcav", Category = "VRChat" )]
+public class VrcAvatarDefinition : GameResource
+{
+	[Property] public Model Model { get; set; }
+
+	[Property] public string DisplayName { get; set; }
+
+	[Property] public string ExporterVersion { get; set; }
+
+	/// <summary>
+	/// Where the avatar's eyes are: VRChat's view point. Its height sets the avatar's size against the player's.
+	/// </summary>
+	[Property] public Vector3 ViewPosition { get; set; }
+
+	/// <summary>
+	/// The avatar's bone for each humanoid bone it has, by Unity's names: Hips, Spine, LeftUpperArm, RightIndexProximal...
+	/// </summary>
+	[Property] public Dictionary<string, string> Bones { get; set; } = new();
+
+	/// <summary>
+	/// Where a few bones should be in the compiled model, to tell a model that came out turned or scaled.
+	/// </summary>
+	[Property] public Dictionary<string, Vector3> RestPositions { get; set; } = new();
+
+	[Property] public string LeftEye { get; set; }
+
+	[Property] public string RightEye { get; set; }
+
+	/// <summary>
+	/// The morph of each of the 15 lip sync visemes, in the engine's order (which is VRChat's), or nothing where the
+	/// avatar has none. <see cref="VrcAvatarRig"/> sets them from the weights <see cref="Voice.Visemes"/> hears.
+	/// </summary>
+	[Property] public List<string> Visemes { get; set; } = new();
+
+	[Property] public string BlinkMorph { get; set; }
+
+	[Property] public string LookUpMorph { get; set; }
+
+	[Property] public string LookDownMorph { get; set; }
+
+	/// <summary>
+	/// Every morph of the model.
+	/// </summary>
+	[Property] public List<string> Morphs { get; set; } = new();
+
+	[Property] public List<VrcPhysBoneDefinition> PhysBones { get; set; } = new();
+
+	[Property] public List<VrcPhysBoneColliderDefinition> Colliders { get; set; } = new();
+
+	protected override Bitmap CreateAssetTypeIcon( int width, int height )
+	{
+		return CreateSimpleAssetTypeIcon( "🧍", width, height, "#c86bd6" );
+	}
+}
+
+/// <summary>
+/// A VRChat PhysBone: a chain of bones that swings behind the avatar. The values are VRChat's own; a curve, when there
+/// is one, scales its value along the chain, from the root (first sample) to the tips (last).
+/// </summary>
+public class VrcPhysBoneDefinition
+{
+	public string Name { get; set; }
+
+	/// <summary>
+	/// The bone the chain starts at. Everything under it is part of the chain, except <see cref="Ignore"/>.
+	/// </summary>
+	public string Root { get; set; }
+
+	public List<string> Ignore { get; set; } = new();
+
+	/// <summary>
+	/// 0 for PhysBone 1.0, 1 for 1.1.
+	/// </summary>
+	public int Version { get; set; }
+
+	/// <summary>
+	/// The advanced integration: <see cref="Spring"/> is then the momentum, and <see cref="Stiffness"/> applies.
+	/// </summary>
+	public bool Advanced { get; set; }
+
+	/// <summary>
+	/// What a root with several children does: Ignore, First or Average.
+	/// </summary>
+	public string MultiChild { get; set; }
+
+	/// <summary>
+	/// For each last bone of the chain, where its tip is from the bone, when the PhysBone has an endpoint.
+	/// </summary>
+	public Dictionary<string, Vector3> Endpoints { get; set; } = new();
+
+	public float Pull { get; set; }
+	public List<float> PullCurve { get; set; }
+	public float Spring { get; set; }
+	public List<float> SpringCurve { get; set; }
+	public float Stiffness { get; set; }
+	public List<float> StiffnessCurve { get; set; }
+	public float Gravity { get; set; }
+	public List<float> GravityCurve { get; set; }
+	public float GravityFalloff { get; set; }
+	public List<float> GravityFalloffCurve { get; set; }
+	public float Immobile { get; set; }
+	public List<float> ImmobileCurve { get; set; }
+	public bool ImmobileWorld { get; set; }
+
+	public float Radius { get; set; }
+	public List<float> RadiusCurve { get; set; }
+
+	/// <summary>
+	/// None, Angle, Hinge or Polar.
+	/// </summary>
+	public string LimitType { get; set; }
+
+	public float MaxAngleX { get; set; }
+	public List<float> MaxAngleXCurve { get; set; }
+	public float MaxAngleZ { get; set; }
+	public List<float> MaxAngleZCurve { get; set; }
+
+	/// <summary>
+	/// VRChat's limit rotation, in degrees, as set in Unity.
+	/// </summary>
+	public Vector3 LimitRotation { get; set; }
+
+	/// <summary>
+	/// Indices into <see cref="VrcAvatarDefinition.Colliders"/>.
+	/// </summary>
+	public List<int> Colliders { get; set; } = new();
+}
+
+/// <summary>
+/// A VRChat PhysBone collider: a sphere, a capsule or a plane that follows a bone.
+/// </summary>
+public class VrcPhysBoneColliderDefinition
+{
+	public string Name { get; set; }
+
+	public string Bone { get; set; }
+
+	/// <summary>
+	/// Sphere, Capsule or Plane.
+	/// </summary>
+	public string Shape { get; set; }
+
+	public float Radius { get; set; }
+
+	/// <summary>
+	/// A capsule's whole length, caps included.
+	/// </summary>
+	public float Height { get; set; }
+
+	public Vector3 Position { get; set; }
+
+	/// <summary>
+	/// The capsule's length or the plane's normal.
+	/// </summary>
+	public Vector3 Axis { get; set; }
+
+	public bool InsideBounds { get; set; }
+
+	public bool BonesAsSpheres { get; set; }
+}

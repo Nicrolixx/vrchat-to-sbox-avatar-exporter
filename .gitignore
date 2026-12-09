@@ -1,0 +1,11 @@
+# Built by Tools~/build_unitypackage.py; published as a release asset, not committed
+*.unitypackage
+
+__pycache__/
+*.pyc
+.vs/
+.vscode/
+.idea/
+*.log
+Thumbs.db
+.DS_Store

@@ -1,0 +1,362 @@
+/// <summary>
+/// One VRChat PhysBone, simulated: every bone under the root is a point that keeps its distance to its parent, lags
+/// behind the avatar's movement, is pulled back to its rest pose and pushed out of the colliders.
+///
+/// The values are VRChat's (pull, spring or momentum, stiffness, gravity, immobile, angle limit, radius), read the way
+/// its documentation describes them; the motion is close to VRChat's, not identical. A hinge or polar limit is held as a
+/// cone, and the limit's rotation is not applied.
+/// </summary>
+public sealed class VrcPhysBoneChain
+{
+	/// <summary>
+	/// A point of the chain: a bone's origin, or the tip added after a last bone when the PhysBone has an endpoint.
+	/// </summary>
+	struct Particle
+	{
+		/// <summary>The bone the point is the origin of, -1 for a tip.</summary>
+		public int Bone;
+
+		/// <summary>The point it hangs from, -1 for the root.</summary>
+		public int Parent;
+
+		/// <summary>Where it is from its parent bone at rest, in the parent bone's space.</summary>
+		public Vector3 RestLocal;
+
+		/// <summary>Its rotation from its parent bone at rest.</summary>
+		public Rotation RestLocalRotation;
+
+		public float Pull;
+		public float Spring;
+		public float Stiffness;
+		public float Gravity;
+		public float GravityFalloff;
+		public float Immobile;
+		public float Radius;
+		public float MaxAngle;
+
+		public Vector3 Position;
+		public Vector3 Previous;
+	}
+
+	/// <summary>
+	/// A collider in the space of the bone it follows.
+	/// </summary>
+	public struct Collider
+	{
+		public int Bone;
+		public int Shape; // 0 sphere, 1 capsule, 2 plane
+		public float Radius;
+		public float HalfLength;
+		public Vector3 Position;
+		public Vector3 Axis;
+		public bool Inside;
+	}
+
+	public readonly VrcPhysBoneDefinition Definition;
+
+	/// <summary>
+	/// The root's bone.
+	/// </summary>
+	public readonly int Root;
+
+	readonly Particle[] _particles;
+	readonly int[][] _children;
+	readonly Transform[] _rest;
+	readonly Rotation[] _rotation;
+	readonly List<Collider> _colliders = new();
+	readonly bool _limited;
+	Vector3 _lastRootPosition;
+	Rotation _bindRootRotation;
+	bool _started;
+
+	/// <summary>
+	/// The bones the chain moves, the root first.
+	/// </summary>
+	public IEnumerable<int> Bones => _particles.Where( x => x.Bone >= 0 ).Select( x => x.Bone );
+
+	/// <param name="parents">Each bone's parent in the model.</param>
+	/// <param name="bindLocal">Each bone's transform from its parent at rest.</param>
+	/// <param name="bindModel">Each bone's transform in the model at rest.</param>
+	/// <param name="boneIndex">A bone's index by its name, -1 when the model has none.</param>
+	public VrcPhysBoneChain( VrcPhysBoneDefinition definition, int[] parents, Transform[] bindLocal, Transform[] bindModel, Func<string, int> boneIndex, HashSet<int> taken )
+	{
+		Definition = definition;
+		Root = boneIndex( definition.Root );
+		if ( Root < 0 ) return;
+
+		var ignored = new HashSet<int>( definition.Ignore.Select( boneIndex ).Where( x => x >= 0 ) );
+		var particles = new List<Particle>();
+		var depths = new List<int>();
+		var particleOfBone = new Dictionary<int, int>();
+
+		// Bones come parents first, so one pass over them walks the chain from the root down
+		for ( var bone = Root; bone < parents.Length; bone++ )
+		{
+			var isRoot = bone == Root;
+			if ( !isRoot && !particleOfBone.ContainsKey( parents[bone] ) ) continue;
+			if ( ignored.Contains( bone ) || (taken.Contains( bone ) && !isRoot) ) continue;
+
+			var parent = isRoot ? -1 : particleOfBone[parents[bone]];
+			particleOfBone[bone] = particles.Count;
+			depths.Add( isRoot ? 0 : depths[parent] + 1 );
+			particles.Add( new Particle
+			{
+				Bone = bone,
+				Parent = parent,
+				RestLocal = bindLocal[bone].Position,
+				RestLocalRotation = bindLocal[bone].Rotation,
+			} );
+		}
+
+		// A tip after each last bone gives that bone something to point at
+		var boneCount = particles.Count;
+		for ( var i = 0; i < boneCount; i++ )
+		{
+			var bone = particles[i].Bone;
+			if ( particles.Any( x => x.Parent == i ) ) continue;
+
+			var name = definition.Endpoints.Keys.FirstOrDefault( x => boneIndex( x ) == bone );
+			if ( name is null ) continue;
+
+			var offset = bindModel[bone].Rotation.Inverse * definition.Endpoints[name];
+			if ( offset.Length < 0.001f ) continue;
+
+			depths.Add( depths[i] + 1 );
+			particles.Add( new Particle { Bone = -1, Parent = i, RestLocal = offset, RestLocalRotation = Rotation.Identity } );
+		}
+
+		_particles = particles.ToArray();
+		_rest = new Transform[_particles.Length];
+		_rotation = new Rotation[_particles.Length];
+		_children = new int[_particles.Length][];
+		_bindRootRotation = bindModel[Root].Rotation;
+		_limited = definition.LimitType is "Angle" or "Hinge" or "Polar";
+
+		var deepest = Math.Max( 1, depths.Count > 0 ? depths.Max() : 1 );
+		for ( var i = 0; i < _particles.Length; i++ )
+		{
+			var index = i;
+			_children[i] = Enumerable.Range( 0, _particles.Length ).Where( x => _particles[x].Parent == index ).ToArray();
+
+			var t = (float)depths[i] / deepest;
+			ref var p = ref _particles[i];
+			p.Pull = (definition.Pull * Curve( definition.PullCurve, t )).Clamp( 0f, 1f );
+			p.Spring = (definition.Spring * Curve( definition.SpringCurve, t )).Clamp( 0f, 1f );
+			p.Stiffness = definition.Advanced ? (definition.Stiffness * Curve( definition.StiffnessCurve, t )).Clamp( 0f, 1f ) : 0f;
+			p.Gravity = (definition.Gravity * Curve( definition.GravityCurve, t )).Clamp( -1f, 1f );
+			p.GravityFalloff = (definition.GravityFalloff * Curve( definition.GravityFalloffCurve, t )).Clamp( 0f, 1f );
+			p.Immobile = (definition.Immobile * Curve( definition.ImmobileCurve, t )).Clamp( 0f, 1f );
+			p.Radius = MathF.Max( 0f, definition.Radius * Curve( definition.RadiusCurve, t ) );
+			p.MaxAngle = definition.LimitType == "Polar"
+				? MathF.Max( definition.MaxAngleX * Curve( definition.MaxAngleXCurve, t ), definition.MaxAngleZ * Curve( definition.MaxAngleZCurve, t ) )
+				: definition.MaxAngleX * Curve( definition.MaxAngleXCurve, t );
+		}
+
+		foreach ( var bone in Bones ) taken.Add( bone );
+	}
+
+	/// <summary>
+	/// Whether the chain has anything to move.
+	/// </summary>
+	public bool IsValid => _particles is { Length: > 1 };
+
+	public void AddCollider( Collider collider ) => _colliders.Add( collider );
+
+	/// <summary>
+	/// A curve's value along the chain. The exporter samples a curve at even steps, and writes none for a constant 1.
+	/// </summary>
+	static float Curve( List<float> samples, float t )
+	{
+		if ( samples is null || samples.Count == 0 ) return 1f;
+		if ( samples.Count == 1 ) return samples[0];
+
+		var at = t.Clamp( 0f, 1f ) * (samples.Count - 1);
+		var index = Math.Min( (int)at, samples.Count - 2 );
+		return MathX.Lerp( samples[index], samples[index + 1], at - index );
+	}
+
+	/// <summary>
+	/// Forgets the motion: the next step starts from the rest pose.
+	/// </summary>
+	public void Reset() => _started = false;
+
+	/// <summary>
+	/// Moves the chain on by one frame and writes its bones.
+	/// </summary>
+	/// <param name="root">Where the animation puts the root bone this frame.</param>
+	/// <param name="bindLocal">Each bone's transform from its parent at rest.</param>
+	/// <param name="world">Every bone's world transform: read for the colliders, written for the chain's bones.</param>
+	/// <param name="up">The avatar's up.</param>
+	public void Step( Transform root, Transform[] bindLocal, Transform[] world, Vector3 up, float delta )
+	{
+		var scale = root.Scale.x;
+
+		// The rest pose under the root as it is now
+		_rest[0] = root;
+		for ( var i = 1; i < _particles.Length; i++ )
+		{
+			ref var p = ref _particles[i];
+			var parent = _rest[p.Parent];
+			_rest[i] = new Transform( parent.PointToWorld( p.RestLocal ), parent.Rotation * p.RestLocalRotation, parent.Scale );
+		}
+
+		var moved = root.Position - _lastRootPosition;
+		if ( !_started || moved.Length > 64f * scale || delta <= 0f )
+		{
+			for ( var i = 0; i < _particles.Length; i++ )
+			{
+				_particles[i].Position = _rest[i].Position;
+				_particles[i].Previous = _rest[i].Position;
+			}
+
+			_started = true;
+			moved = Vector3.Zero;
+		}
+
+		_lastRootPosition = root.Position;
+		_particles[0].Position = root.Position;
+		_particles[0].Previous = root.Position;
+
+		// The values are per frame at 60 frames a second
+		var frames = (delta * 60f).Clamp( 0.1f, 3f );
+
+		// How far the chain is from the way it stands at rest: gravity falls off as it gets there
+		var upright = Vector3.Dot( root.Rotation * (_bindRootRotation.Inverse * Vector3.Up), up ).Clamp( 0f, 1f );
+
+		for ( var i = 1; i < _particles.Length; i++ )
+		{
+			ref var p = ref _particles[i];
+			var anchor = _particles[p.Parent].Position;
+			var length = (_rest[i].Position - _rest[p.Parent].Position).Length;
+			if ( length < 0.0001f )
+			{
+				p.Position = anchor;
+				p.Previous = anchor;
+				continue;
+			}
+
+			// Where the animation would have it, from where its parent ended up
+			var restDirection = (_rest[i].Position - _rest[p.Parent].Position) / length;
+
+			var gravity = p.Gravity * (1f - p.GravityFalloff * upright);
+			var target = restDirection;
+			if ( MathF.Abs( gravity ) > 0.001f )
+			{
+				var down = gravity > 0f ? -up : up;
+				target = Vector3.Slerp( restDirection, down, MathF.Abs( gravity ) ).Normal;
+			}
+
+			var rest = anchor + target * length;
+
+			// Carry on moving, less each frame, and follow the avatar by as much as the bone is immobile
+			var carried = moved * p.Immobile;
+			var velocity = (p.Position - p.Previous) * MathF.Pow( MathF.Min( p.Spring, 0.97f ), frames );
+			p.Previous = p.Position + carried;
+			p.Position += velocity + carried;
+
+			// Back towards the rest pose
+			p.Position += (rest - p.Position) * (1f - MathF.Pow( 1f - p.Pull, frames ));
+
+			if ( p.Stiffness > 0f )
+			{
+				var away = rest - p.Position;
+				var reach = length * (1f - p.Stiffness) * 2f;
+				if ( away.Length > reach ) p.Position += away * ((away.Length - reach) / away.Length);
+			}
+
+			p.Position = Hold( anchor, p.Position, length, restDirection );
+
+			if ( _colliders.Count > 0 )
+			{
+				var radius = p.Radius * scale;
+				foreach ( var collider in _colliders ) p.Position = Collide( collider, world, p.Position, radius );
+				p.Position = Hold( anchor, p.Position, length, restDirection );
+			}
+
+			if ( _limited )
+			{
+				var direction = (p.Position - anchor).Normal;
+				var angle = Vector3.GetAngle( restDirection, direction );
+				if ( angle > p.MaxAngle )
+				{
+					direction = Vector3.Slerp( restDirection, direction, p.MaxAngle / MathF.Max( angle, 0.001f ) ).Normal;
+					p.Position = anchor + direction * length;
+				}
+			}
+		}
+
+		// Turn each bone to point at what hangs from it
+		for ( var i = 0; i < _particles.Length; i++ )
+		{
+			ref var p = ref _particles[i];
+			var before = i == 0 ? root.Rotation : _rotation[p.Parent] * p.RestLocalRotation;
+			_rotation[i] = before;
+			if ( p.Bone < 0 ) continue;
+
+			var children = _children[i];
+			var follow = children.Length;
+			if ( i == 0 && children.Length > 1 )
+			{
+				follow = Definition.MultiChild switch { "First" => 1, "Average" => children.Length, _ => 0 };
+			}
+
+			if ( follow > 0 )
+			{
+				var from = Vector3.Zero;
+				var to = Vector3.Zero;
+				for ( var c = 0; c < follow; c++ )
+				{
+					from += (before * _particles[children[c]].RestLocal).Normal;
+					to += (_particles[children[c]].Position - p.Position).Normal;
+				}
+
+				if ( from.Length > 0.001f && to.Length > 0.001f )
+					_rotation[i] = Rotation.FromToRotation( from.Normal, to.Normal ) * before;
+			}
+
+			world[p.Bone] = new Transform( p.Position, _rotation[i], root.Scale );
+		}
+	}
+
+	/// <summary>
+	/// Keeps a point at its distance from its parent.
+	/// </summary>
+	static Vector3 Hold( Vector3 anchor, Vector3 position, float length, Vector3 fallback )
+	{
+		var offset = position - anchor;
+		return anchor + (offset.Length > 0.0001f ? offset.Normal : fallback) * length;
+	}
+
+	static Vector3 Collide( in Collider collider, Transform[] world, Vector3 position, float radius )
+	{
+		var bone = world[collider.Bone];
+		var scale = bone.Scale.x;
+		var center = bone.PointToWorld( collider.Position );
+		var axis = bone.Rotation * collider.Axis;
+
+		if ( collider.Shape == 2 )
+		{
+			var depth = Vector3.Dot( position - center, axis ) - radius;
+			return depth < 0f ? position - axis * depth : position;
+		}
+
+		if ( collider.Shape == 1 )
+		{
+			var along = Vector3.Dot( position - center, axis ).Clamp( -collider.HalfLength * scale, collider.HalfLength * scale );
+			center += axis * along;
+		}
+
+		var offset = position - center;
+		var distance = offset.Length;
+		var direction = distance > 0.0001f ? offset / distance : axis;
+
+		if ( collider.Inside )
+		{
+			var inside = MathF.Max( 0f, collider.Radius * scale - radius );
+			return distance > inside ? center + direction * inside : position;
+		}
+
+		var outside = collider.Radius * scale + radius;
+		return distance < outside ? center + direction * outside : position;
+	}
+}

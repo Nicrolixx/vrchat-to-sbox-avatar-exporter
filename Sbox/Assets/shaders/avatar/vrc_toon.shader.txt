@@ -1,0 +1,385 @@
+// VRC Toon: the toon material the VRChat avatar exporter converts Poiyomi Toon materials to.
+//
+// One light map for the whole pixel, as Poiyomi builds it: every light's half-Lambert term, weighted by the light it
+// gives, read through a ramp texture or a two-tone edge. Rim, matcap, colour adjustment, the light floor and cap and
+// emission follow Poiyomi Toon 10.0.32's maths (MIT, Copyright (c) 2026 Poiyomi Labs), so a converted material keeps
+// its look.
+import sbox.surface.v1;
+
+[Subsurface( SubsurfaceModel.Wrap )]
+public struct VrcToon : ISurface
+{
+	// The ramp and the matcaps must not wrap at their edges
+	[Sampler( Filter.Trilinear, Address.Clamp )] SamplerState g_VrcToonClamp;
+
+	[Group( "Rendering" ), Feature, AlphaTest] bool Cutout;
+	[Group( "Rendering" ), Feature, Blend( BlendMode.Alpha )] bool Transparent;
+	[Group( "Rendering" ), Range( 0.01, 0.99 ), ShowIf( "Cutout != 0" )] float AlphaCutoff = 0.5;
+	[Group( "Rendering" ), Range( 0, 1 )] float OpacityScale = 1;
+
+	[Srgb, Input( Inputs.Color, "Color", 10, 10 ), InputSpace( Inputs.Color, ColorSpace.Srgb ), InputDefault( Inputs.Color, 1.0, 1.0, 1.0, 1.0 ), Pack( TextureFormat.BC7 ), Channel( Mask.RGBA, Inputs.Color )] Texture2D ColorMap;
+	[Group( "Color" ), Color] float3 Tint = float3( 1, 1, 1 );
+	[Group( "Color" )] float2 TexCoordScale = float2( 1, 1 );
+	[Group( "Color" )] float2 TexCoordOffset;
+
+	// Poiyomi's colour adjust: 0 leaves saturation and brightness as they are
+	[Group( "Color Adjust" ), Feature] bool ColorAdjust;
+	[Group( "Color Adjust" ), Range( 0, 1 ), ShowIf( "ColorAdjust != 0" )] float HueShift;
+	[Group( "Color Adjust" ), ShowIf( "ColorAdjust != 0" )] bool HueShiftHsv;
+	[Group( "Color Adjust" ), Range( -1, 10 ), ShowIf( "ColorAdjust != 0" )] float Saturation;
+	[Group( "Color Adjust" ), Range( -1, 2 ), ShowIf( "ColorAdjust != 0" )] float Brightness;
+	[Group( "Color Adjust" ), Range( 0.01, 5 ), ShowIf( "ColorAdjust != 0" )] float Gamma = 1;
+
+	[Group( "Normal" ), Feature] bool NormalMap;
+	[When( "NormalMap" ), Input( Inputs.Bump, "Normal", 10, 10 ), InputSpace( Inputs.Bump, ColorSpace.Linear ), Process( Inputs.Bump, ImageOp.NormalizeNormals ), InputDefault( Inputs.Bump, 0.5, 0.5, 1.0 ), Pack( TextureFormat.BC7 ), Channel( Mask.RGB, Inputs.Bump )] Texture2D Bump;
+	[Group( "Normal" ), Range( 0, 10 ), ShowIf( "NormalMap != 0" )] float BumpScale = 1;
+
+	// 0 flat, 1 ramp texture, 2 two-tone edge (Poiyomi's multilayer math, first layer)
+	[Group( "Shading" ), Options( "Flat | Ramp Texture | Two Tone" ), Range( 0, 2 )] int ShadingMode = 1;
+	[Srgb, Input( Inputs.Ramp, "Shading", 10, 10 ), InputSpace( Inputs.Ramp, ColorSpace.Srgb ), InputDefault( Inputs.Ramp, 1.0, 1.0, 1.0 ), Pack( TextureFormat.BC7 ), Channel( Mask.RGB, Inputs.Ramp )] Texture2D Ramp;
+	[Group( "Shading" ), Range( -1, 1 ), ShowIf( "ShadingMode == 1" )] float RampOffset;
+	[Group( "Shading" ), Color, ShowIf( "ShadingMode == 2" )] float3 ShadowColor = float3( 0.7, 0.75, 0.85 );
+	[Group( "Shading" ), Range( 0, 1 ), ShowIf( "ShadingMode == 2" )] float ShadowBorder = 0.5;
+	[Group( "Shading" ), Range( 0, 1 ), ShowIf( "ShadingMode == 2" )] float ShadowBlur = 0.1;
+	[Group( "Shading" ), Range( 0, 1 )] float ShadowStrength = 1;
+	[Group( "Shading" ), Color] float3 ShadowTint = float3( 1, 1, 1 );
+	// How much the light keeps of its direction: 0 lights the avatar evenly from everywhere
+	[Group( "Lighting" ), Range( 0, 1 )] float MinBrightness = 0.05;
+	[Group( "Lighting" ), Range( 0, 10 )] float LightCap = 1.5;
+	[Group( "Lighting" ), Range( 0, 1 )] float AmbientNormalInfluence = 0.25;
+	[Group( "Lighting" ), Range( 0, 1 )] float ReceiveShadows = 0.5;
+
+	[Group( "Emission" ), Feature] bool Emission;
+	[Srgb, When( "Emission" ), Input( Inputs.EmissionMap, "Emission", 10, 10 ), InputSpace( Inputs.EmissionMap, ColorSpace.Srgb ), InputDefault( Inputs.EmissionMap, 1.0, 1.0, 1.0 ), Pack( TextureFormat.BC7 ), Channel( Mask.RGB, Inputs.EmissionMap )] Texture2D EmissionMap;
+	[When( "Emission" ), Input( Inputs.EmissionMask, "Emission", 10, 20 ), InputSpace( Inputs.EmissionMask, ColorSpace.Linear ), InputDefault( Inputs.EmissionMask, 1.0, 1.0, 1.0 ), Pack( TextureFormat.BC7 ), Channel( Mask.RGB, Inputs.EmissionMask )] Texture2D EmissionMask;
+	// Linear, as Unity stores an HDR colour
+	[Group( "Emission" ), ShowIf( "Emission != 0" )] float3 EmissionColor = float3( 1, 1, 1 );
+	[Group( "Emission" ), Range( 0, 20 ), ShowIf( "Emission != 0" )] float EmissionStrength;
+	[Group( "Emission" ), Range( 0, 1 ), ShowIf( "Emission != 0" )] float EmissionBaseColorMix;
+
+	[Group( "Rim" ), Feature] bool Rim;
+	[Group( "Rim" ), Color, ShowIf( "Rim != 0" )] float3 RimColor = float3( 1, 1, 1 );
+	[Group( "Rim" ), Range( 0, 1 ), ShowIf( "Rim != 0" )] float RimAlpha = 1;
+	[When( "Rim" ), Input( Inputs.RimMask, "Rim", 10, 10 ), InputSpace( Inputs.RimMask, ColorSpace.Linear ), InputDefault( Inputs.RimMask, 1.0, 1.0, 1.0 ), Pack( TextureFormat.BC7 ), Channel( Mask.RGB, Inputs.RimMask )] Texture2D RimMask;
+	[Group( "Rim" ), Range( 0, 1 ), ShowIf( "Rim != 0" )] float RimWidth = 0.8;
+	[Group( "Rim" ), Range( 0, 1 ), ShowIf( "Rim != 0" )] float RimBlur = 0.65;
+	[Group( "Rim" ), Range( 0, 10 ), ShowIf( "Rim != 0" )] float RimPower = 1;
+	[Group( "Rim" ), ShowIf( "Rim != 0" )] bool RimLinear;
+	[Group( "Rim" ), Options( "Add | Replace | Multiply | Mixed | Screen" ), Range( 0, 4 ), ShowIf( "Rim != 0" )] int RimBlendMode;
+	[Group( "Rim" ), Range( 0, 1 ), ShowIf( "Rim != 0" )] float RimBlendStrength = 1;
+	[Group( "Rim" ), Range( 0, 1 ), ShowIf( "Rim != 0" )] float RimBaseColorMix;
+	[Group( "Rim" ), Range( 0, 10 ), ShowIf( "Rim != 0" )] float RimBrightness = 1;
+	[Group( "Rim" ), Range( 0, 20 ), ShowIf( "Rim != 0" )] float RimEmission;
+	[Group( "Rim" ), Range( 0, 1 ), ShowIf( "Rim != 0" )] float RimShadowMask;
+	[Group( "Rim" ), ShowIf( "Rim != 0" )] bool RimInvert;
+
+	[Group( "Matcap" ), Feature] bool Matcap;
+	[Srgb, When( "Matcap" ), Input( Inputs.MatcapMap, "Matcap", 10, 10 ), InputSpace( Inputs.MatcapMap, ColorSpace.Srgb ), InputDefault( Inputs.MatcapMap, 1.0, 1.0, 1.0, 1.0 ), Pack( TextureFormat.BC7 ), Channel( Mask.RGBA, Inputs.MatcapMap )] Texture2D MatcapMap;
+	[When( "Matcap" ), Input( Inputs.MatcapMask, "Matcap", 10, 20 ), InputSpace( Inputs.MatcapMask, ColorSpace.Linear ), InputDefault( Inputs.MatcapMask, 1.0, 1.0, 1.0 ), Pack( TextureFormat.BC7 ), Channel( Mask.RGB, Inputs.MatcapMask )] Texture2D MatcapMask;
+	[Group( "Matcap" ), Color, ShowIf( "Matcap != 0" )] float3 MatcapColor = float3( 1, 1, 1 );
+	[Group( "Matcap" ), Range( 0, 1 ), ShowIf( "Matcap != 0" )] float MatcapAlpha = 1;
+	[Group( "Matcap" ), Range( 0, 5 ), ShowIf( "Matcap != 0" )] float MatcapBorder = 0.5;
+	[Group( "Matcap" ), Range( 0, 5 ), ShowIf( "Matcap != 0" )] float MatcapIntensity = 1;
+	[Group( "Matcap" ), Range( 0, 1 ), ShowIf( "Matcap != 0" )] float MatcapReplace = 1;
+	[Group( "Matcap" ), Range( 0, 1 ), ShowIf( "Matcap != 0" )] float MatcapMultiply;
+	[Group( "Matcap" ), Range( 0, 1 ), ShowIf( "Matcap != 0" )] float MatcapAdd;
+	[Group( "Matcap" ), Range( 0, 1 ), ShowIf( "Matcap != 0" )] float MatcapScreen;
+	[Group( "Matcap" ), Range( 0, 1 ), ShowIf( "Matcap != 0" )] float MatcapMixed;
+	[Group( "Matcap" ), Range( 0, 20 ), ShowIf( "Matcap != 0" )] float MatcapEmission;
+	[Group( "Matcap" ), Range( 0, 1 ), ShowIf( "Matcap != 0" )] float MatcapLightMask;
+
+	[Group( "Matcap 2" ), Feature] bool Matcap2;
+	[Srgb, When( "Matcap2" ), Input( Inputs.Matcap2Map, "Matcap 2", 10, 10 ), InputSpace( Inputs.Matcap2Map, ColorSpace.Srgb ), InputDefault( Inputs.Matcap2Map, 1.0, 1.0, 1.0, 1.0 ), Pack( TextureFormat.BC7 ), Channel( Mask.RGBA, Inputs.Matcap2Map )] Texture2D Matcap2Map;
+	[When( "Matcap2" ), Input( Inputs.Matcap2Mask, "Matcap 2", 10, 20 ), InputSpace( Inputs.Matcap2Mask, ColorSpace.Linear ), InputDefault( Inputs.Matcap2Mask, 1.0, 1.0, 1.0 ), Pack( TextureFormat.BC7 ), Channel( Mask.RGB, Inputs.Matcap2Mask )] Texture2D Matcap2Mask;
+	[Group( "Matcap 2" ), Color, ShowIf( "Matcap2 != 0" )] float3 Matcap2Color = float3( 1, 1, 1 );
+	[Group( "Matcap 2" ), Range( 0, 1 ), ShowIf( "Matcap2 != 0" )] float Matcap2Alpha = 1;
+	[Group( "Matcap 2" ), Range( 0, 5 ), ShowIf( "Matcap2 != 0" )] float Matcap2Border = 0.5;
+	[Group( "Matcap 2" ), Range( 0, 5 ), ShowIf( "Matcap2 != 0" )] float Matcap2Intensity = 1;
+	[Group( "Matcap 2" ), Range( 0, 1 ), ShowIf( "Matcap2 != 0" )] float Matcap2Replace;
+	[Group( "Matcap 2" ), Range( 0, 1 ), ShowIf( "Matcap2 != 0" )] float Matcap2Multiply;
+	[Group( "Matcap 2" ), Range( 0, 1 ), ShowIf( "Matcap2 != 0" )] float Matcap2Add;
+	[Group( "Matcap 2" ), Range( 0, 1 ), ShowIf( "Matcap2 != 0" )] float Matcap2Screen;
+	[Group( "Matcap 2" ), Range( 0, 1 ), ShowIf( "Matcap2 != 0" )] float Matcap2Mixed;
+	[Group( "Matcap 2" ), Range( 0, 20 ), ShowIf( "Matcap2 != 0" )] float Matcap2Emission;
+
+	// The engine's own highlights and reflections, for materials that had Poiyomi's reflections and specular on
+	[Group( "Specular" ), Feature] bool Specular;
+	[When( "Specular" ), Input( Inputs.MetallicSmoothness, "Specular", 10, 10 ), InputSpace( Inputs.MetallicSmoothness, ColorSpace.Linear ), InputDefault( Inputs.MetallicSmoothness, 1.0, 1.0, 1.0 ), Pack( TextureFormat.BC7 ), Channel( Mask.RGB, Inputs.MetallicSmoothness )] Texture2D MetallicSmoothness;   // r metalness, g smoothness
+	[Group( "Specular" ), Range( 0, 1 ), ShowIf( "Specular != 0" )] float Metallic;
+	[Group( "Specular" ), Range( 0, 1 ), ShowIf( "Specular != 0" )] float Smoothness = 0.5;
+	[Group( "Specular" ), Range( 0, 5 ), ShowIf( "Specular != 0" )] float SpecularStrength = 1;
+	[Group( "Specular" ), Range( 0, 1 ), ShowIf( "Specular != 0" )] float ReflectionStrength = 1;
+
+	static float Luminance( float3 c )
+	{
+		return dot( c, float3( 0.2126, 0.7152, 0.0722 ) );
+	}
+
+	static float3 RgbToHsv( float3 c )
+	{
+		float4 k = float4( 0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0 );
+		float4 p = c.g < c.b ? float4( c.bg, k.wz ) : float4( c.gb, k.xy );
+		float4 q = c.r < p.x ? float4( p.xyw, c.r ) : float4( c.r, p.yzx );
+		float d = q.x - min( q.w, q.y );
+		float e = 1.0e-10;
+		return float3( abs( q.z + ( q.w - q.y ) / ( 6.0 * d + e ) ), d / ( q.x + e ), q.x );
+	}
+
+	static float3 HsvToRgb( float3 c )
+	{
+		float4 k = float4( 1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0 );
+		float3 p = abs( frac( c.xxx + k.xyz ) * 6.0 - k.www );
+		return c.z * lerp( k.xxx, saturate( p - k.xxx ), c.y );
+	}
+
+	// A hue rotation in OKLab, which keeps the lightness the eye sees (Poiyomi's default colour space)
+	static float3 HueShiftOklab( float3 c, float shift )
+	{
+		float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+		float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+		float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+		float3 lms = float3( pow( max( l, 0.0 ), 1.0 / 3.0 ), pow( max( m, 0.0 ), 1.0 / 3.0 ), pow( max( s, 0.0 ), 1.0 / 3.0 ) );
+
+		float okL = 0.2104542553 * lms.x + 0.7936177850 * lms.y - 0.0040720468 * lms.z;
+		float okA = 1.9779984951 * lms.x - 2.4285922050 * lms.y + 0.4505937099 * lms.z;
+		float okB = 0.0259040371 * lms.x + 0.7827717662 * lms.y - 0.8086757660 * lms.z;
+
+		float angle = shift * 6.28318530718;
+		float sn = sin( angle );
+		float cs = cos( angle );
+		float a2 = okA * cs - okB * sn;
+		float b2 = okA * sn + okB * cs;
+
+		float l2 = okL + 0.3963377774 * a2 + 0.2158037573 * b2;
+		float m2 = okL - 0.1055613458 * a2 - 0.0638541728 * b2;
+		float s2 = okL - 0.0894841775 * a2 - 1.2914855480 * b2;
+		l2 = l2 * l2 * l2;
+		m2 = m2 * m2 * m2;
+		s2 = s2 * s2 * s2;
+
+		return max( float3(
+			4.0767416621 * l2 - 3.3077115913 * m2 + 0.2309699292 * s2,
+			-1.2684380046 * l2 + 2.6097574011 * m2 - 0.3413193965 * s2,
+			-0.0041960863 * l2 - 0.7034186147 * m2 + 1.7076147010 * s2 ), 0.0 );
+	}
+
+	static float3 Screen( float3 a, float3 b )
+	{
+		return 1.0 - ( 1.0 - a ) * ( 1.0 - b );
+	}
+
+	// Poiyomi's "top pinch" matcap coordinates: the normal against the view's right and up, which holds when the camera
+	// looks up or down. The image's top row is v 0 here.
+	float2 MatcapUv<V>( SurfaceInput<V> i, float3 normal, float border )
+	{
+		float3 worldUp = float3( 0, 0, 1 );
+		float3 viewUp = normalize( worldUp - i.View * dot( i.View, worldUp ) );
+		float3 viewRight = normalize( cross( viewUp, i.View ) );
+		return float2( dot( viewRight, normal ), -dot( viewUp, normal ) ) * border + 0.5;
+	}
+
+	// The base surface: colour, opacity and normal. Every pass needs it, the depth passes for the alpha test.
+	void Base<V>( SurfaceInput<V> i, inout SurfaceOutput o )
+	{
+		float2 uv = i.Uv * TexCoordScale + TexCoordOffset;
+		float4 texel = i.Sample( ColorMap, uv );
+		float3 color = texel.rgb * SrgbGammaToLinear( Tint ) * i.VertexTint.rgb;
+
+		if ( ColorAdjust )
+		{
+			if ( HueShift > 0.0 )
+			{
+				if ( HueShiftHsv )
+				{
+					float3 hsv = RgbToHsv( color );
+					hsv.x = frac( hsv.x + HueShift );
+					color = HsvToRgb( hsv );
+				}
+				else
+				{
+					color = HueShiftOklab( color, HueShift );
+				}
+			}
+			color = pow( abs( color ), Gamma );
+			color = lerp( color, dot( color, float3( 0.3, 0.59, 0.11 ) ).xxx, -Saturation );
+			color = color * ( Brightness + 1.0 );
+		}
+
+		o.Albedo = color;
+		o.Opacity = texel.a * OpacityScale * i.VertexTint.a;
+		o.AlphaTestReference = AlphaCutoff;
+		o.Metalness = 0;
+		o.Roughness = 1;
+
+		if ( NormalMap )
+		{
+			float3 t = 2.0 * i.Sample( Bump, uv ).rgb - 1.0;
+			t.xy *= BumpScale;
+			t.y = -t.y;
+			o.Normal = normalize( t.x * normalize( i.TangentU ) + t.y * normalize( i.TangentV ) + max( t.z, 0.001 ) * i.Normal );
+		}
+	}
+
+	public void Evaluate( SurfaceInput i, inout SurfaceOutput o )
+	{
+		Base( i, o );
+	}
+
+	public float3 ShadeLayers<L : ILayerLighting>( SurfaceInput i, L lighting, inout SurfaceOutput o )
+	{
+		Base( i, o );
+		float2 uv = i.Uv * TexCoordScale + TexCoordOffset;
+		float3 normal = o.Normal;
+		float3 baseColor = o.Albedo;
+
+		float metalness = 0;
+		float roughness = 1;
+		if ( Specular )
+		{
+			float4 maps = i.Sample( MetallicSmoothness, uv );
+			metalness = saturate( maps.r * Metallic );
+			roughness = saturate( 1.0 - maps.g * Smoothness );
+			o.Metalness = metalness;
+			o.Roughness = roughness;
+		}
+
+		// The lights, twice: wrapped half way round (a half-Lambert term), and wrapped so far that only how much light
+		// arrives is left. Their ratio is the light map: where the pixel faces the light it gets, 0 to 1.
+		LightLayer wrapped = {};
+		wrapped.Normal = normal;
+		wrapped.DiffuseNormal = normal;
+		wrapped.Roughness = float2( roughness, roughness );
+		wrapped.SpecularColor = lerp( float3( 0.04, 0.04, 0.04 ), baseColor, metalness );
+		wrapped.DiffuseWrap = 1.0;
+		wrapped.DiffuseWrapExponent = 1.0;
+		wrapped.Direct = true;
+		wrapped.Indirect = true;
+		LayerLight halfLight = lighting.Light( wrapped );
+
+		const float fullWrap = 64.0;
+		LightLayer full = wrapped;
+		full.DiffuseWrap = fullWrap;
+		full.Indirect = false;
+		LayerLight fullLight = lighting.Light( full );
+
+		// WrapNdotL is normalized by ( n + 1 ) / ( 2 + 2w ): undo it to get the plain terms
+		float3 halfDiffuse = halfLight.Diffuse * 2.0;
+		float3 direct = fullLight.Diffuse * ( 1.0 + fullWrap );
+
+		// The ambient light, mostly as it arrives from above so it doesn't shade the form a second time
+		LightLayer ambientLayer = wrapped;
+		ambientLayer.Normal = normalize( lerp( float3( 0, 0, 1 ), normal, AmbientNormalInfluence ) );
+		ambientLayer.DiffuseNormal = ambientLayer.Normal;
+		ambientLayer.Direct = false;
+		float3 ambient = lighting.Light( ambientLayer ).IndirectDiffuse;
+
+		float directAmount = Luminance( direct );
+		float ambientAmount = Luminance( ambient );
+		float lightMap = saturate( Luminance( halfDiffuse ) / max( directAmount, 1.0e-5 ) );
+		// With no light to speak of, shade as if lit from above and a little from the front
+		float fallback = dot( normal, normalize( float3( 0.0, 0.0, 1.0 ) + i.View * 0.35 ) ) * 0.5 + 0.5;
+		lightMap = lerp( fallback, lightMap, saturate( directAmount / max( directAmount + ambientAmount, 1.0e-5 ) ) );
+
+		float3 ramp = float3( 1, 1, 1 );
+		if ( ShadingMode == 1 )
+		{
+			ramp = i.Sample( Ramp, float2( saturate( lightMap + RampOffset ), 0.5 ), g_VrcToonClamp ).rgb;
+		}
+		else if ( ShadingMode == 2 )
+		{
+			float lit = saturate( ( lightMap - ShadowBorder ) / max( ShadowBlur, 0.001 ) + 0.5 );
+			ramp = lerp( SrgbGammaToLinear( ShadowColor ), float3( 1, 1, 1 ), lit );
+		}
+		float3 rampedLightMap = lerp( float3( 1, 1, 1 ), ramp, ShadowStrength );
+
+		// The light the avatar is drawn in: all of it, held between the floor and the cap, the way Poiyomi keeps an avatar
+		// readable in the dark and from blowing out in the sun
+		float3 lightColor = direct + ambient;
+		float lightAmount = Luminance( lightColor );
+		lightColor *= saturate( LightCap / max( lightAmount, 1.0e-5 ) );
+		lightAmount = min( lightAmount, LightCap );
+		// Poiyomi's PoiMinBrightness: scale up to the floor, keeping the light's colour unless there is next to none
+		float noiseFloor = max( MinBrightness * 0.01, 0.005 );
+		float3 scaled = lightColor * ( max( lightAmount, MinBrightness ) / max( lightAmount, 1.0e-4 ) );
+		lightColor = lerp( max( lightColor, float3( MinBrightness, MinBrightness, MinBrightness ) ), scaled, smoothstep( noiseFloor * 0.5, noiseFloor, lightAmount ) );
+
+		// A ramp shades through Poiyomi's shadow tint; the two-tone edge already holds the shadow's colour
+		float3 finalLighting = rampedLightMap * lightColor;
+		if ( ShadingMode != 2 )
+		{
+			finalLighting = lerp( SrgbGammaToLinear( ShadowTint ) * rampedLightMap * lightColor, lightColor, rampedLightMap );
+		}
+
+		float rampedAmount = Luminance( rampedLightMap );
+
+		float3 emission = float3( 0, 0, 0 );
+
+		if ( Matcap )
+		{
+			float4 cap = i.Sample( MatcapMap, MatcapUv( i, normal, MatcapBorder ), g_VrcToonClamp );
+			float3 capColor = cap.rgb * SrgbGammaToLinear( MatcapColor ) * MatcapIntensity;
+			float mask = i.Sample( MatcapMask, uv ).r * cap.a * MatcapAlpha;
+			mask *= lerp( 1.0, max( rampedLightMap.r, max( rampedLightMap.g, rampedLightMap.b ) ) * lightMap, MatcapLightMask );
+			baseColor = lerp( baseColor, capColor, MatcapReplace * mask * 0.999999 );
+			baseColor *= lerp( float3( 1, 1, 1 ), capColor, MatcapMultiply * mask );
+			baseColor += capColor * MatcapAdd * mask;
+			baseColor = lerp( baseColor, Screen( baseColor, capColor ), MatcapScreen * mask );
+			baseColor = lerp( baseColor, baseColor + baseColor * capColor, MatcapMixed * mask );
+			emission += capColor * MatcapEmission * mask;
+		}
+
+		if ( Matcap2 )
+		{
+			float4 cap = i.Sample( Matcap2Map, MatcapUv( i, normal, Matcap2Border ), g_VrcToonClamp );
+			float3 capColor = cap.rgb * SrgbGammaToLinear( Matcap2Color ) * Matcap2Intensity;
+			float mask = i.Sample( Matcap2Mask, uv ).r * cap.a * Matcap2Alpha;
+			baseColor = lerp( baseColor, capColor, Matcap2Replace * mask * 0.999999 );
+			baseColor *= lerp( float3( 1, 1, 1 ), capColor, Matcap2Multiply * mask );
+			baseColor += capColor * Matcap2Add * mask;
+			baseColor = lerp( baseColor, Screen( baseColor, capColor ), Matcap2Screen * mask );
+			baseColor = lerp( baseColor, baseColor + baseColor * capColor, Matcap2Mixed * mask );
+			emission += capColor * Matcap2Emission * mask;
+		}
+
+		if ( Rim )
+		{
+			float viewDotNormal = abs( dot( i.View, normal ) );
+			if ( RimLinear ) viewDotNormal = 1.0 - acos( saturate( viewDotNormal ) ) * 0.63662;
+			if ( RimInvert ) viewDotNormal = 1.0 - viewDotNormal;
+			viewDotNormal = pow( saturate( viewDotNormal ), RimPower );
+			float width = lerp( -0.05, 1.0, RimWidth );
+			float borderMin = saturate( width - RimBlur );
+			float range = width - borderMin;
+			float rim = width <= 0.0 ? 0.0 : 1.0 - saturate( ( viewDotNormal - borderMin ) / max( range, 0.0001 ) );
+			rim *= RimAlpha * i.Sample( RimMask, uv ).r;
+			rim = lerp( rim, rim * rampedAmount, RimShadowMask );
+
+			float3 rimColor = SrgbGammaToLinear( RimColor ) * lerp( float3( 1, 1, 1 ), baseColor, RimBaseColorMix ) * RimBrightness;
+			float amount = rim * RimBlendStrength;
+			if ( RimBlendMode == 0 ) baseColor += rimColor * amount;
+			else if ( RimBlendMode == 1 ) baseColor = lerp( baseColor, rimColor, amount );
+			else if ( RimBlendMode == 2 ) baseColor = lerp( baseColor, baseColor * rimColor, amount );
+			else if ( RimBlendMode == 3 ) baseColor = lerp( baseColor, baseColor + baseColor * rimColor, amount );
+			else baseColor = lerp( baseColor, Screen( baseColor, rimColor ), amount );
+			emission += rimColor * rim * RimEmission;
+		}
+
+		if ( Emission )
+		{
+			float3 glow = i.Sample( EmissionMap, uv ).rgb * EmissionColor * EmissionStrength;
+			glow *= lerp( float3( 1, 1, 1 ), baseColor, EmissionBaseColorMix );
+			emission += glow * i.Sample( EmissionMask, uv ).r;
+		}
+
+		o.Albedo = baseColor;
+		o.Emission = emission;
+
+		float3 color = baseColor * ( 1.0 - metalness ) * finalLighting + emission;
+		if ( Specular )
+		{
+			color += halfLight.Specular * SpecularStrength * lerp( 1.0, rampedAmount, ReceiveShadows );
+			color += halfLight.IndirectSpecular * ReflectionStrength;
+		}
+		return color;
+	}
+};
