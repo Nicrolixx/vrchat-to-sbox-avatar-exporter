@@ -178,7 +178,7 @@ namespace VRChatToSbox
             {
                 foreach ( var pair in model.MorphNames )
                 {
-                    if ( string.Equals( pair.Key, wanted, StringComparison.OrdinalIgnoreCase ) ) return pair.Value;
+                    if ( string.Equals( pair.Key, wanted, StringComparison.OrdinalIgnoreCase ) ) return model.MorphName( pair.Key );
                 }
             }
 
@@ -240,15 +240,15 @@ namespace VRChatToSbox
             json.Value( "BlinkMorph", model.MorphName( BlinkShape ) ?? GuessBlink( model ) ?? "" );
             json.Value( "LookUpMorph", model.MorphName( LookUpShape ) ?? "" );
             json.Value( "LookDownMorph", model.MorphName( LookDownShape ) ?? "" );
-            json.Strings( "Morphs", model.MorphNames.Values.OrderBy( n => n, StringComparer.Ordinal ).ToList() );
+            json.Strings( "Morphs", model.Anonymous ? model.AllMorphNames() : model.MorphNames.Values.OrderBy( n => n, StringComparer.Ordinal ).ToList() );
 
             var colliders = new List<Component>();
             json.OpenArray( "PhysBones" );
-            foreach ( var physBone in PhysBones ) WritePhysBone( json, physBone, model, colliders, report );
+            for ( var i = 0; i < PhysBones.Count; i++ ) WritePhysBone( json, PhysBones[i], model.Anonymous ? "p" + i : PhysBones[i].name, model, colliders, report );
             json.Close();
 
             json.OpenArray( "Colliders" );
-            foreach ( var collider in colliders ) WriteCollider( json, collider, model );
+            for ( var i = 0; i < colliders.Count; i++ ) WriteCollider( json, colliders[i], model.Anonymous ? "c" + i : colliders[i].name, model );
             json.Close();
 
             json.Close();
@@ -261,7 +261,7 @@ namespace VRChatToSbox
             return Mathf.Max( Mathf.Abs( scale.x ), Mathf.Abs( scale.y ), Mathf.Abs( scale.z ) );
         }
 
-        private void WritePhysBone( JsonText json, Component physBone, ModelData model, List<Component> colliders, ExportReport report )
+        private void WritePhysBone( JsonText json, Component physBone, string name, ModelData model, List<Component> colliders, ExportReport report )
         {
             var root = PhysBoneRoot( physBone );
             var rootName = model.BoneName( root );
@@ -276,7 +276,7 @@ namespace VRChatToSbox
             var scale = WorldScale( root );
 
             json.OpenObject( null );
-            json.Value( "Name", physBone.name );
+            json.Value( "Name", name );
             json.Value( "Root", rootName );
             json.Strings( "Ignore", ignored.Select( model.BoneName ).Where( n => n != null ).ToList() );
             json.Value( "Version", Reflect.EnumName( physBone, "version", "Version_1_0" ) == "Version_1_1" ? 1 : 0 );
@@ -342,7 +342,7 @@ namespace VRChatToSbox
             json.Floats( name + "Curve", Num.Sample( Reflect.Get<AnimationCurve>( physBone, field + "Curve" ), CurveSamples ) );
         }
 
-        private static void WriteCollider( JsonText json, Component collider, ModelData model )
+        private static void WriteCollider( JsonText json, Component collider, string name, ModelData model )
         {
             var root = Reflect.Get<Transform>( collider, "rootTransform" );
             if ( root == null ) root = collider.transform;
@@ -352,7 +352,7 @@ namespace VRChatToSbox
             var bone = model.NearestBone( root );
 
             json.OpenObject( null );
-            json.Value( "Name", collider.name );
+            json.Value( "Name", name );
             json.Value( "Bone", bone != null ? model.BoneName( bone ) : "" );
             json.Value( "Shape", Reflect.EnumName( collider, "shapeType", "Sphere" ) );
             json.Value( "Radius", Coords.Length( Reflect.Get( collider, "radius", 0.5f ) * scale ) );

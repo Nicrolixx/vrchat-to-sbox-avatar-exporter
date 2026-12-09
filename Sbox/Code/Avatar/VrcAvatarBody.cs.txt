@@ -1,0 +1,168 @@
+/// <summary>
+/// What <see cref="VrcAvatarRig"/> puts on a player: an avatar's skeleton, its description, and the models drawn with
+/// that skeleton. A compiled avatar (<see cref="VrcAvatarDefinition"/>) is one model; an avatar a game builds in memory
+/// is several, as the engine skins a model built in code to 256 bones at most.
+/// </summary>
+public sealed class VrcAvatarBody
+{
+	/// <summary>One model of the avatar, drawn with some of the skeleton's bones.</summary>
+	public sealed class Part
+	{
+		public Model Model { get; init; }
+
+		/// <summary>The skeleton's bone each of the model's bones is.</summary>
+		public int[] Bones { get; init; }
+
+		/// <summary>The model's morph for each of the avatar's, -1 where the model has none.</summary>
+		public int[] Morphs { get; init; }
+	}
+
+	/// <summary>What tells two avatars apart: for a compiled avatar, its file's path.</summary>
+	public string Key { get; init; }
+
+	public VrcAvatarInfo Info { get; init; }
+
+	/// <summary>Each bone's parent, -1 for a root. Parents come first.</summary>
+	public int[] Parents { get; init; }
+
+	/// <summary>Where each bone is in the model at rest.</summary>
+	public Transform[] Bind { get; init; }
+
+	public IReadOnlyList<string> MorphNames { get; init; }
+
+	public IReadOnlyList<Part> Parts { get; init; }
+
+	/// <summary>The textures made for this avatar alone, which go when it does. A compiled avatar has none.</summary>
+	public IReadOnlyList<Texture> Textures { get; init; }
+
+	readonly Dictionary<string, int> _bones = new( StringComparer.OrdinalIgnoreCase );
+
+	public int BoneCount => Parents.Length;
+
+	public bool IsValid => Parts is { Count: > 0 } && Parts.All( x => x.Model.IsValid() && !x.Model.IsError );
+
+	public int BoneIndex( string name )
+	{
+		if ( string.IsNullOrEmpty( name ) ) return -1;
+		return _bones.TryGetValue( name, out var index ) ? index : -1;
+	}
+
+	public int MorphIndex( string name )
+	{
+		if ( string.IsNullOrEmpty( name ) ) return -1;
+
+		for ( var i = 0; i < MorphNames.Count; i++ )
+		{
+			if ( string.Equals( MorphNames[i], name, StringComparison.OrdinalIgnoreCase ) ) return i;
+		}
+
+		return -1;
+	}
+
+	public VrcAvatarBody( IReadOnlyList<string> boneNames )
+	{
+		for ( var i = 0; i < boneNames.Count; i++ ) _bones[boneNames[i]] = i;
+	}
+
+	/// <summary>
+	/// Frees what was made for this avatar. Nothing may wear it any more.
+	/// </summary>
+	public void Release()
+	{
+		if ( Textures is null ) return;
+		foreach ( var texture in Textures ) texture?.Dispose();
+	}
+
+	/// <summary>
+	/// A compiled avatar: one model, whose bones are the skeleton. A model gives each bone where it is in the model at
+	/// rest, parents first.
+	/// </summary>
+	public static VrcAvatarBody From( VrcAvatarDefinition definition )
+	{
+		var model = definition.Model;
+		var bones = model.Bones.AllBones;
+		var morphs = model.Morphs.Names.ToList();
+
+		return new VrcAvatarBody( bones.Select( x => x.Name ).ToList() )
+		{
+			Key = definition.ResourcePath,
+			Info = VrcAvatarInfo.From( definition ),
+			Parents = bones.Select( x => x.Parent?.Index ?? -1 ).ToArray(),
+			Bind = bones.Select( x => x.LocalTransform.WithScale( 1f ) ).ToArray(),
+			MorphNames = morphs,
+			Parts = new[]
+			{
+				new Part
+				{
+					Model = model,
+					Bones = Enumerable.Range( 0, bones.Count ).ToArray(),
+					Morphs = Enumerable.Range( 0, morphs.Count ).ToArray(),
+				}
+			},
+		};
+	}
+}
+
+/// <summary>
+/// An avatar's description: which of its bones is which, its lip sync and eyelid morphs and its PhysBones. The exporter
+/// writes it, as the .vrcav file of a compiled avatar or inside a bundle. Points and directions are in the model's space
+/// with the avatar at rest.
+/// </summary>
+public sealed class VrcAvatarInfo
+{
+	public string DisplayName { get; set; }
+
+	public string ExporterVersion { get; set; }
+
+	/// <summary>
+	/// Where the avatar's eyes are: VRChat's view point. Its height sets the avatar's size against the player's.
+	/// </summary>
+	public Vector3 ViewPosition { get; set; }
+
+	/// <summary>
+	/// The avatar's bone for each humanoid bone it has, by Unity's names: Hips, Spine, LeftUpperArm, RightIndexProximal...
+	/// </summary>
+	public Dictionary<string, string> Bones { get; set; } = new();
+
+	public string LeftEye { get; set; }
+
+	public string RightEye { get; set; }
+
+	/// <summary>
+	/// The morph of each of the 15 lip sync visemes, in the engine's order (which is VRChat's), or nothing where the
+	/// avatar has none.
+	/// </summary>
+	public List<string> Visemes { get; set; } = new();
+
+	public string BlinkMorph { get; set; }
+
+	public string LookUpMorph { get; set; }
+
+	public string LookDownMorph { get; set; }
+
+	public List<VrcPhysBoneDefinition> PhysBones { get; set; } = new();
+
+	public List<VrcPhysBoneColliderDefinition> Colliders { get; set; } = new();
+
+	/// <summary>
+	/// The description of a compiled avatar.
+	/// </summary>
+	public static VrcAvatarInfo From( VrcAvatarDefinition definition )
+	{
+		return new VrcAvatarInfo
+		{
+			DisplayName = definition.DisplayName,
+			ExporterVersion = definition.ExporterVersion,
+			ViewPosition = definition.ViewPosition,
+			Bones = definition.Bones ?? new(),
+			LeftEye = definition.LeftEye,
+			RightEye = definition.RightEye,
+			Visemes = definition.Visemes ?? new(),
+			BlinkMorph = definition.BlinkMorph,
+			LookUpMorph = definition.LookUpMorph,
+			LookDownMorph = definition.LookDownMorph,
+			PhysBones = definition.PhysBones ?? new(),
+			Colliders = definition.Colliders ?? new(),
+		};
+	}
+}

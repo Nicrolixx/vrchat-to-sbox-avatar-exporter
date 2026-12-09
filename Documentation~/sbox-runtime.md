@@ -1,6 +1,6 @@
 # The s&box runtime
 
-The exporter installs three C# files and a shader in the s&box project. This page explains what they do, how to use
+The exporter installs six C# files and a shader in the s&box project. This page explains what they do, how to use
 them from your game, how a frame goes and what the rig relies on. The runtime was run in a VR fork of s&box's Sandbox
 game mode, on s&box 26.12.08a, on a flat screen, with one avatar and one player; it has not been tried in a
 headset or with a second player yet.
@@ -10,8 +10,11 @@ headset or with a second player yet.
 | File in the s&box project | What it is |
 | --- | --- |
 | `Code/Avatar/VrcAvatarDefinition.cs` | `VrcAvatarDefinition`, the `.vrcav` game resource, with `VrcPhysBoneDefinition` and `VrcPhysBoneColliderDefinition` |
+| `Code/Avatar/VrcAvatarBody.cs` | `VrcAvatarBody`: what a rig wears, whichever way the avatar came (a skeleton, a description, one or more models), and `VrcAvatarInfo`, the description |
 | `Code/Avatar/VrcAvatarRig.cs` | `VrcAvatarRig`: one worn avatar |
 | `Code/Avatar/VrcPhysBoneChain.cs` | `VrcPhysBoneChain`: one PhysBone, simulated |
+| `Code/Avatar/VrcAvatarBundle.cs` | `VrcAvatarBundle`: reads and checks an avatar [bundle](bundle-format.md) |
+| `Code/Avatar/VrcAvatarBuilder.cs` | `VrcAvatarBuilder`: makes a bundle's textures, materials and models in memory |
 | `Assets/shaders/avatar/vrc_toon.shader` | The toon surface shader every exported material uses |
 
 They have no dependency on a particular game. In the package they are kept in `Sbox/`, each with a `.txt` suffix so
@@ -29,14 +32,25 @@ that Unity does not try to compile them; the suffix is dropped when they are ins
 ## The API
 
 ```csharp
+public sealed class VrcAvatarBody
+{
+    public string Key { get; }                        // tells two avatars apart: a compiled avatar's file path
+    public VrcAvatarInfo Info { get; }                // bone map, visemes, PhysBones...
+    public bool IsValid { get; }
+
+    public static VrcAvatarBody From( VrcAvatarDefinition definition );   // a compiled avatar
+    public void Release();                            // frees the textures of an avatar built in memory
+}
+
 public sealed class VrcAvatarRig
 {
-    public readonly VrcAvatarDefinition Definition;   // the avatar
+    public readonly VrcAvatarBody Avatar;             // the avatar
+    public readonly VrcAvatarInfo Definition;         // its description
     public readonly SkinnedModelRenderer Body;        // the body it is worn on
-    public readonly SceneModel SceneModel;            // the avatar's own scene object
-    public bool IsValid { get; }                      // false once the body or the scene object is gone
+    public readonly SceneModel[] SceneModels;         // the avatar's own scene objects, one per model
+    public bool IsValid { get; }                      // false once the body or a scene object is gone
 
-    public VrcAvatarRig( VrcAvatarDefinition definition, SkinnedModelRenderer body );
+    public VrcAvatarRig( VrcAvatarBody avatar, SkinnedModelRenderer body );
     public void Update( bool hideHead, bool viewer, bool physBones );
     public void Destroy();
 }
@@ -48,7 +62,12 @@ public sealed class VrcAvatarRig
 | `Update( hideHead, ... )` | `hideHead`: collapse the head and everything under it to a point. Pass true for the local player in first person or in VR, so they do not see the inside of their own head |
 | `Update( ..., viewer, ... )` | Whether the body is currently hidden from its owner. s&box's `PlayerController` tags the body object `viewer` in first person; pass `body.GameObject.Tags.Has( "viewer" )` and the avatar is hidden the same way |
 | `Update( ..., physBones )` | Simulate PhysBones this frame. Off leaves hair, tails and clothes stiff, and brought the cost of the test avatar down to about a third |
-| `Destroy()` | Deletes the avatar's scene object and shows the body again |
+| `Destroy()` | Deletes the avatar's scene objects and shows the body again |
+| `VrcAvatarBody.From( definition )` | Wraps a compiled avatar: one model, whose bones are the skeleton. Make it once per avatar and share it between the players who wear it |
+
+**Changed since 0.1.0:** the rig's constructor took a `VrcAvatarDefinition`; it now takes a `VrcAvatarBody`, so that
+the same rig wears a compiled avatar and one built in memory from a bundle. Replace `new VrcAvatarRig( definition,
+body )` with `new VrcAvatarRig( VrcAvatarBody.From( definition ), body )`. `SceneModel` became `SceneModels`.
 
 `Update` hides the body (and the clothes bone-merged onto it) by turning off their rendering; the body is still
 animated and still carries what the player holds.
@@ -100,7 +119,7 @@ public sealed class AvatarSystem : GameObjectSystem<AvatarSystem>
             _rigs.TryGetValue( wearer, out var rig );
 
             // The player changed avatar, or the game gave them another body
-            if ( rig is not null && (rig.Definition.ResourcePath != path || rig.Body != wearer.Body) )
+            if ( rig is not null && (rig.Avatar.Key != path || rig.Body != wearer.Body) )
             {
                 rig.Destroy();
                 _rigs.Remove( wearer );
@@ -116,7 +135,7 @@ public sealed class AvatarSystem : GameObjectSystem<AvatarSystem>
                     continue;
                 }
 
-                try { rig = _rigs[wearer] = new VrcAvatarRig( definition, wearer.Body ); }
+                try { rig = _rigs[wearer] = new VrcAvatarRig( VrcAvatarBody.From( definition ), wearer.Body ); }
                 catch ( Exception e ) { Log.Warning( e, $"Avatar '{path}' could not be worn" ); _missing.Add( path ); }
             }
 
@@ -134,8 +153,10 @@ Things the real system also does, which you will want:
 - **Guard `Update` with a try/catch** per player, so that one broken avatar does not stop the others.
 - **A switch for PhysBones**, for slow machines and crowded servers.
 
-Remember that an avatar another player wears can only be shown if this client has its files: avatars have to be part
-of the published game.
+Remember that a compiled avatar another player wears can only be shown if this client has its files: such avatars
+have to be part of the published game. The other way is a [bundle](bundle-format.md): one file the game downloads
+from wherever you host it and builds in memory with `VrcAvatarBundle.Read` and `VrcAvatarBuilder.BuildAsync`
+(see the example at the end of that page, and [Avatar servers](avatar-server.md)).
 
 ## How a frame goes
 

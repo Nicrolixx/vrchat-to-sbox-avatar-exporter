@@ -32,6 +32,12 @@ namespace VRChatToSbox
         public static Vector3 FileDirection( Vector3 d ) => new Vector3( -d.x, -d.z, d.y );
 
         public static Quaternion FileRotation( Quaternion q ) => new Quaternion( q.x, q.z, -q.y, q.w );
+
+        // The quarter turn about Z that ModelDoc gives a model: the file's -Y becomes the model's +X
+        private static readonly Quaternion FileToModel = new Quaternion( 0f, 0f, 0.70710678f, 0.70710678f );
+
+        /// <summary>A bone's rotation in the compiled model's space: what the engine gives for a bone of a compiled model.</summary>
+        public static Quaternion ModelRotation( Quaternion q ) => FileToModel * FileRotation( q );
     }
 
     /// <summary>

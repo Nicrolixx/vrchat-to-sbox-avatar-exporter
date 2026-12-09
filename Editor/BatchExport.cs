@@ -16,6 +16,11 @@ namespace VRChatToSbox
     ///     -avatarScene Assets/Scene.unity -avatarObject "Avatar name" -avatarOut &lt;s&amp;box project or its Assets folder&gt;
     ///     [-avatarName name] [-avatarReport report.txt] [-avatarNoBuild] [-avatarNoToggles] [-avatarOptimizers] [-avatarMaxTexture 2048]
     ///
+    /// With -avatarBundle &lt;file&gt; in place of -avatarOut, the avatar is written as one bundle for an avatar server.
+    /// With -avatarServer &lt;address&gt; it is sent there, as the player the export window linked this Unity as or with the
+    /// token of the VRCHAT_TO_SBOX_SERVER_TOKEN environment variable:
+    ///     [-avatarServerAvatar number of the avatar to replace, or "new"] [-avatarVisibility private|public] [-avatarServerName "name players see"]
+    ///
     /// Do not pass -nographics: the textures are read through the graphics device.
     /// </summary>
     public static class BatchExport
@@ -75,8 +80,10 @@ namespace VRChatToSbox
                 return report;
             }
 
+            var bundlePath = Argument( "-avatarBundle" );
+            var server = Argument( "-avatarServer" );
             var assets = AvatarExporter.FindAssetsFolder( Argument( "-avatarOut" ) );
-            if ( assets == null )
+            if ( assets == null && string.IsNullOrEmpty( bundlePath ) && string.IsNullOrEmpty( server ) )
             {
                 report.Error( "-avatarOut is not an s&box project (a folder with a .sbproj file) or its Assets folder." );
                 return report;
@@ -91,7 +98,20 @@ namespace VRChatToSbox
                 RunOptimizers = Flag( "-avatarOptimizers" ),
                 ApplyDefaultToggles = !Flag( "-avatarNoToggles" ),
                 UpdateProjectFiles = Flag( "-avatarUpdateProjectFiles" ),
+                BundlePath = bundlePath,
+                ServerUrl = server,
+                ServerAvatarId = Argument( "-avatarServerAvatar" ),
+                ServerVisibility = Argument( "-avatarVisibility" ),
+                ServerName = Argument( "-avatarServerName" ),
             };
+
+            // Exporting the same avatar again updates it on the server, unless told otherwise
+            if ( settings.ServerAvatarId == "new" ) settings.ServerAvatarId = null;
+            else if ( !string.IsNullOrEmpty( server ) && string.IsNullOrEmpty( settings.ServerAvatarId ) && AvatarServer.CleanUrl( server, out _ ) is string url )
+            {
+                settings.ServerAvatarId = AvatarServer.RememberedAvatar( url, AvatarExporter.CleanName( settings.AvatarName ) );
+                settings.ServerAvatarIsRemembered = settings.ServerAvatarId != null;
+            }
 
             if ( int.TryParse( Argument( "-avatarMaxTexture" ), out var maxTexture ) ) settings.MaxTextureSize = maxTexture;
             return AvatarExporter.Export( settings );

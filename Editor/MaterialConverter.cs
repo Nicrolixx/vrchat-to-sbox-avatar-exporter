@@ -62,7 +62,7 @@ namespace VRChatToSbox
         public static Vmat Convert( Material material, TextureExporter textures, bool morphs, ExportReport report )
         {
             var props = new MaterialProps( material );
-            var vmat = new Vmat();
+            var vmat = new Vmat { Plain = textures.Plain };
             vmat.Feature( "F_MORPH_SUPPORTED", morphs );
 
             if ( IsPoiyomi( props ) ) Poiyomi( props, textures, vmat, report );

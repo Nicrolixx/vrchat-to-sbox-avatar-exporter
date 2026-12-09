@@ -67,6 +67,22 @@ Restart the editor. To avoid it, export with the editor closed.
 
 ## In game
 
+### Chains, piercings or other cutout parts are missing, and nothing shines
+
+Seen with an export made by version 0.1.0. A material slot without a texture was written as a colour in the `.vmat`
+(`TextureColor "[1 1 1 1]"`), and on s&box 26.12.08a a colour in a texture slot compiles to a nearly black, nearly
+transparent pixel: a cutout material without a main texture disappears, and the specular, rim light and matcap masks
+read as zero.
+
+Export the avatar again with a later version, which writes a small image of the colour instead, and let the s&box
+editor recompile the materials.
+
+### The game does not compile after updating the package
+
+`VrcAvatarRig` now takes a `VrcAvatarBody`. Turn on "Update the toon shader and avatar code in the project" for one
+export so that all six files are current, then replace `new VrcAvatarRig( definition, body )` with
+`new VrcAvatarRig( VrcAvatarBody.From( definition ), body )`.
+
 ### Part of the avatar stays in its rest pose while the rest follows the body
 
 A jacket, a cap or a pair of trousers stuck in a T pose, standing inside the moving avatar. Those meshes are drawn

@@ -49,6 +49,33 @@ namespace VRChatToSbox
         /// </summary>
         public bool UpdateProjectFiles = false;
 
+        /// <summary>
+        /// When set, the avatar is written as one bundle to this file, for an avatar server, and nothing is written into an
+        /// s&amp;box project.
+        /// </summary>
+        public string BundlePath;
+
+        /// <summary>
+        /// When set, the avatar is written as a bundle and sent to the avatar server at this address, as the player this
+        /// Unity is linked as (<see cref="AvatarServer"/>). Nothing is written into an s&amp;box project.
+        /// </summary>
+        public string ServerUrl;
+
+        /// <summary>The avatar on the server this export is the next version of. Empty: a new avatar.</summary>
+        public string ServerAvatarId;
+
+        /// <summary>
+        /// <see cref="ServerAvatarId"/> is what this machine remembers of an earlier upload, not what a person chose: when
+        /// the server no longer has that avatar, a new one is made.
+        /// </summary>
+        public bool ServerAvatarIsRemembered;
+
+        /// <summary>Who may wear the uploaded avatar: "private" (its owner) or "public". Empty leaves an existing avatar's as it is.</summary>
+        public string ServerVisibility;
+
+        /// <summary>The avatar's name on the server, which players see. Empty: the object's name in Unity.</summary>
+        public string ServerName;
+
         /// <summary>The folder the avatar's files go in, relative to Assets.</summary>
         public string RelativeFolder => "avatars/" + AvatarName;
     }
@@ -60,6 +87,12 @@ namespace VRChatToSbox
     {
         public bool Success;
         public string OutputFolder;
+
+        /// <summary>The bundle's file, when one was written.</summary>
+        public string BundlePath;
+
+        /// <summary>The avatar on the server, when one was uploaded.</summary>
+        public ServerAvatar Uploaded;
         public readonly List<string> Infos = new List<string>();
         public readonly List<string> Warnings = new List<string>();
         public readonly List<string> Errors = new List<string>();

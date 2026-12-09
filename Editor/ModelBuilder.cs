@@ -37,6 +37,10 @@ namespace VRChatToSbox
         public Renderer Source;
         public Vector3[] Positions;
         public Vector3[] Normals;
+
+        /// <summary>The direction a texture's columns run in, and in w the side its rows run to: 1 or -1.</summary>
+        public Vector4[] Tangents;
+
         public Vector2[] Uvs;
 
         /// <summary>How many bones weigh on a vertex at most: the stride of the two arrays below.</summary>
@@ -63,12 +67,28 @@ namespace VRChatToSbox
         /// <summary>The model's name of every blend shape, by the name it has in Unity.</summary>
         public readonly Dictionary<string, string> MorphNames = new Dictionary<string, string>();
 
+        /// <summary>The blend shapes' names in Unity, in the order they were met: a blend shape's place here is its number.</summary>
+        public readonly List<string> MorphSources = new List<string>();
+
+        /// <summary>
+        /// Name the bones and the blend shapes by their numbers (b12, m3) instead of the names they have in Unity: for an
+        /// avatar bundle, which carries no name.
+        /// </summary>
+        public bool Anonymous;
+
         public Matrix4x4 ToAvatar;
         public Quaternion ToAvatarRotation;
 
         public string BoneName( Transform source )
         {
-            return source != null && BoneIndex.TryGetValue( source, out var index ) ? Bones[index].Name : null;
+            if ( source == null || !BoneIndex.TryGetValue( source, out var index ) ) return null;
+            return Anonymous ? "b" + index.ToString( System.Globalization.CultureInfo.InvariantCulture ) : Bones[index].Name;
+        }
+
+        /// <summary>The number of a blend shape, by the name it has in Unity, or -1.</summary>
+        public int MorphId( string sourceName )
+        {
+            return sourceName != null ? MorphSources.IndexOf( sourceName ) : -1;
         }
 
         /// <summary>The nearest exported bone at or above a transform.</summary>
@@ -94,7 +114,14 @@ namespace VRChatToSbox
 
         public string MorphName( string sourceName )
         {
-            return sourceName != null && MorphNames.TryGetValue( sourceName, out var name ) ? name : null;
+            if ( sourceName == null || !MorphNames.TryGetValue( sourceName, out var name ) ) return null;
+            return Anonymous ? "m" + MorphId( sourceName ).ToString( System.Globalization.CultureInfo.InvariantCulture ) : name;
+        }
+
+        /// <summary>Every blend shape's name in the model, in the order of their numbers.</summary>
+        public List<string> AllMorphNames()
+        {
+            return MorphSources.Select( MorphName ).ToList();
         }
 
         public int VertexCount => Meshes.Sum( m => m.Positions.Length );
@@ -267,6 +294,16 @@ namespace VRChatToSbox
 
             if ( uvs.Length != count ) uvs = new Vector2[count];
 
+            var tangents = mesh.tangents;
+            if ( tangents.Length != count )
+            {
+                var copy = Object.Instantiate( mesh );
+                copy.RecalculateTangents();
+                tangents = copy.tangents;
+                Object.DestroyImmediate( copy );
+                if ( tangents.Length != count ) tangents = new Vector4[count];
+            }
+
             // The blend shapes at the weights they are set to are part of the avatar's look
             var skinnedRenderer = renderer as SkinnedMeshRenderer;
             var shapeCount = mesh.blendShapeCount;
@@ -377,6 +414,7 @@ namespace VRChatToSbox
                 Source = renderer,
                 Positions = new Vector3[count],
                 Normals = new Vector3[count],
+                Tangents = new Vector4[count],
                 Uvs = uvs,
                 Influences = influences,
                 BoneIndices = new int[count * influences],
@@ -391,6 +429,13 @@ namespace VRChatToSbox
                 var normal = matrix.MultiplyVector( normals[v] );
                 data.Normals[v] = normal.sqrMagnitude > 1e-12f ? normal.normalized : Vector3.up;
                 mirrored[v] = Determinant3( matrix ) < 0f;
+                // Square to the normal, which blend shapes and bad imports do not keep it: a normal map needs it so
+                var tangent = matrix.MultiplyVector( new Vector3( tangents[v].x, tangents[v].y, tangents[v].z ) );
+                tangent -= data.Normals[v] * Vector3.Dot( tangent, data.Normals[v] );
+                if ( tangent.sqrMagnitude < 1e-6f ) tangent = Vector3.Cross( data.Normals[v], Mathf.Abs( data.Normals[v].y ) < 0.9f ? Vector3.up : Vector3.right );
+                tangent = tangent.normalized;
+                var side = tangents[v].w < 0f ? -1f : 1f;
+                data.Tangents[v] = new Vector4( tangent.x, tangent.y, tangent.z, mirrored[v] ? -side : side );
                 for ( var s = 0; s < influences; s++ )
                 {
                     data.BoneIndices[v * influences + s] = boneIndices[v * 4 + s];
@@ -448,6 +493,7 @@ namespace VRChatToSbox
                     {
                         name = morphNames.Unique( MorphName( sourceName ), "morph" );
                         model.MorphNames[sourceName] = name;
+                        model.MorphSources.Add( sourceName );
                     }
 
                     var morph = new MorphData

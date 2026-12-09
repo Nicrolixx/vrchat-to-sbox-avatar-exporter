@@ -2,6 +2,33 @@
 
 All notable changes to the VRChat to s&box Avatar Exporter. Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+The bundle and the command-line upload were run with the test avatar against one avatar server on the same machine.
+The window's Avatar server tab compiles but was not clicked through.
+
+### Exporter (Unity)
+
+- **Avatar bundle**: `-avatarBundle <file>` writes the avatar as one binary file (skeleton, materials, geometry, BC7
+  textures, description) that a game builds in memory. Names from the Unity project are replaced by numbers. Format
+  in `Documentation~/bundle-format.md`.
+- **Upload to an avatar server**: a second tab in the export window and `-avatarServer <address>` on the command
+  line. Unity is linked to a player's account with a code typed in the game; the upload token is kept in the editor
+  preferences. See `Documentation~/avatar-server.md`.
+- Fixed: a texture slot without a texture was written as a colour in the `.vmat`, which s&box compiles to a nearly
+  black, nearly transparent pixel. Cutout parts without a main texture vanished and masks read as zero (no specular,
+  rim light or matcap). The exporter now writes a 4×4 PNG of the colour. Export again to get the fix.
+- Tangents are made perpendicular to their normals.
+
+### s&box runtime
+
+- **Breaking:** `VrcAvatarRig` now takes a `VrcAvatarBody` instead of a `VrcAvatarDefinition`: use
+  `new VrcAvatarRig( VrcAvatarBody.From( definition ), body )`. `SceneModel` became `SceneModels`. Turn on "Update
+  the toon shader and avatar code in the project" for one export to get the new files, then adapt your call.
+- New `VrcAvatarBody` and `VrcAvatarInfo`: an avatar as the rig wears it, compiled or built in memory.
+- New `VrcAvatarBundle` (reads and checks a bundle) and `VrcAvatarBuilder` (makes its textures, materials and
+  models in memory, as several models of at most 256 bones that share one skeleton).
+
 ## 0.1.0 - 2026-12-09
 
 First public release. Checked with one avatar (VRCFury, Poiyomi Toon, 101 PhysBones) on Unity 2022.3.22f1 and s&box

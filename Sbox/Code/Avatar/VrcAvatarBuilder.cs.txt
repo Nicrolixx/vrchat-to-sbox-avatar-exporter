@@ -1,0 +1,171 @@
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+/// <summary>
+/// Builds the avatar of a bundle in memory: its textures, its materials and its models, with nothing written to disk
+/// and nothing the engine's asset system could list. The work is spread over frames, as an avatar's textures alone are
+/// a hundred megabytes to hand to the graphics card.
+/// </summary>
+public static class VrcAvatarBuilder
+{
+	/// <summary>The only shader an avatar from someone else's machine is drawn with, whatever its bundle asks for.</summary>
+	const string Shader = "shaders/avatar/vrc_toon.shader";
+
+	/// <summary>How long a frame may be held up, in milliseconds.</summary>
+	const double FrameBudget = 5.0;
+
+	static readonly Regex SafeKey = new( "^[A-Za-z][A-Za-z0-9_]{0,63}$" );
+
+	static int _built;
+
+	/// <summary>
+	/// Makes what <see cref="VrcAvatarRig"/> wears from a bundle. Called on the main thread; comes back some frames later.
+	/// </summary>
+	/// <param name="key">What tells this avatar from another: <see cref="VrcAvatarBody.Key"/>.</param>
+	public static async Task<VrcAvatarBody> BuildAsync( VrcAvatarBundle bundle, string key, CancellationToken cancel = default )
+	{
+		var info = Json.Deserialize<VrcAvatarInfo>( bundle.InfoJson ) ?? throw new VrcBundleException( "The avatar's description is empty." );
+		var number = ++_built;
+		var owned = new List<Texture>();
+		var slice = System.Diagnostics.Stopwatch.StartNew();
+
+		async Task Breathe()
+		{
+			if ( slice.Elapsed.TotalMilliseconds < FrameBudget ) return;
+
+			await GameTask.Yield();
+			cancel.ThrowIfCancellationRequested();
+			slice.Restart();
+		}
+
+		try
+		{
+			var textures = new Texture[bundle.Textures.Length];
+			for ( var i = 0; i < textures.Length; i++ )
+			{
+				var texture = bundle.Textures[i];
+				textures[i] = Texture.Create( texture.Width, texture.Height, texture.Format )
+					.WithData( texture.Data, texture.Data.Length )
+					.WithMips( texture.Mips )
+					.WithStaticUsage()
+					.Finish();
+
+				owned.Add( textures[i] );
+				await Breathe();
+			}
+
+			// One pixel of a colour, for a texture the avatar does not have
+			var plain = new Dictionary<Color32, Texture>();
+			Texture Plain( Vector4 colour )
+			{
+				var pixel = new Color32( Byte( colour.x ), Byte( colour.y ), Byte( colour.z ), Byte( colour.w ) );
+				if ( plain.TryGetValue( pixel, out var made ) ) return made;
+
+				made = Texture.Create( 1, 1 ).WithData( new[] { pixel.r, pixel.g, pixel.b, pixel.a } ).Finish();
+				owned.Add( made );
+				plain[pixel] = made;
+				return made;
+			}
+
+			var materials = new Material[bundle.Materials.Length];
+			for ( var i = 0; i < materials.Length; i++ )
+			{
+				var material = Material.Create( $"vrc_avatar_{number}_{i}", Shader );
+
+				foreach ( var entry in bundle.Materials[i].Entries )
+				{
+					if ( !SafeKey.IsMatch( entry.Key ) ) continue;
+
+					switch ( entry.Kind )
+					{
+						case VrcAvatarBundle.EntryKind.Feature:
+							material.SetFeature( entry.Key, (int)entry.Value.x );
+							break;
+						case VrcAvatarBundle.EntryKind.Float:
+							material.Set( entry.Key, entry.Value.x );
+							break;
+						case VrcAvatarBundle.EntryKind.Int:
+							material.Set( entry.Key, (int)entry.Value.x );
+							break;
+						case VrcAvatarBundle.EntryKind.Bool:
+							material.Set( entry.Key, entry.Value.x != 0f );
+							break;
+						case VrcAvatarBundle.EntryKind.Vector:
+							material.Set( entry.Key, entry.Value );
+							break;
+						case VrcAvatarBundle.EntryKind.Texture:
+							material.Set( entry.Key, entry.Texture >= 0 ? textures[entry.Texture] : Plain( entry.Value ) );
+							break;
+					}
+				}
+
+				materials[i] = material;
+				await Breathe();
+			}
+
+			var morphNames = Enumerable.Range( 0, bundle.MorphCount ).Select( VrcAvatarBundle.MorphName ).ToList();
+			var parts = new List<VrcAvatarBody.Part>();
+
+			for ( var m = 0; m < bundle.Models.Length; m++ )
+			{
+				var data = bundle.Models[m];
+				var builder = Model.Builder.WithName( $"vrc_avatar_{number}_{m}" );
+
+				// The rig says where every bone is, every frame: the model's own bones need no parents
+				foreach ( var bone in data.Bones )
+				{
+					builder.AddBone( VrcAvatarBundle.BoneName( bone ), bundle.Bind[bone].Position, bundle.Bind[bone].Rotation, null );
+				}
+
+				foreach ( var p in data.Parts )
+				{
+					var part = bundle.Parts[p];
+					var mesh = new Mesh( materials[part.Material] );
+					mesh.CreateVertexBuffer<VrcAvatarBundle.Vertex>( part.Vertices.Length, part.Vertices.AsSpan() );
+					mesh.CreateIndexBuffer( part.Indices.Length, part.Indices.AsSpan() );
+					mesh.Bounds = part.Bounds;
+
+					foreach ( var morph in part.Morphs )
+					{
+						if ( morph.Deltas.Length > 0 ) mesh.AddMorph( VrcAvatarBundle.MorphName( morph.Morph ), morph.Deltas );
+					}
+
+					builder.AddMesh( mesh );
+					await Breathe();
+				}
+
+				var model = builder.Create();
+				if ( !model.IsValid() || model.IsError ) throw new VrcBundleException( "The engine could not build the avatar's model." );
+
+				var names = model.Morphs.Names.ToList();
+				parts.Add( new VrcAvatarBody.Part
+				{
+					Model = model,
+					Bones = data.Bones,
+					Morphs = morphNames.Select( x => names.IndexOf( x ) ).ToArray(),
+				} );
+
+				await Breathe();
+			}
+
+			return new VrcAvatarBody( Enumerable.Range( 0, bundle.Parents.Length ).Select( VrcAvatarBundle.BoneName ).ToList() )
+			{
+				Key = key,
+				Info = info,
+				Parents = bundle.Parents,
+				Bind = bundle.Bind,
+				MorphNames = morphNames,
+				Parts = parts,
+				Textures = owned,
+			};
+		}
+		catch
+		{
+			foreach ( var texture in owned ) texture.Dispose();
+			throw;
+		}
+	}
+
+	static byte Byte( float value ) => (byte)(value.Clamp( 0f, 1f ) * 255f + 0.5f);
+}

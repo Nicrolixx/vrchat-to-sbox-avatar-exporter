@@ -22,6 +22,7 @@ Your avatar and your Unity project are not modified: the export works on a copy.
 - [Command line](#command-line)
 - [What is converted](#what-is-converted)
 - [In s&box](#in-sbox)
+- [Bundles and avatar servers](#one-file-instead-of-a-folder-bundles-and-avatar-servers)
 - [Known limits](#known-limits)
 - [Documentation](#documentation)
 - [Licence and credits](#licence-and-credits)
@@ -117,20 +118,23 @@ The property by property mapping is in the [Conversion reference](Documentation~
 
 ## In s&box
 
-The package installs three source files and one shader in the s&box project:
+The package installs six source files and one shader in the s&box project:
 
 | File | Role |
 | --- | --- |
 | `Code/Avatar/VrcAvatarDefinition.cs` | The `.vrcav` game resource |
 | `Code/Avatar/VrcAvatarRig.cs` | One worn avatar: retargeting onto the player's body, arm IK, eye anchoring, head hiding, blinking and lip sync |
+| `Code/Avatar/VrcAvatarBody.cs` | What a rig wears: a compiled avatar, or one built in memory from a bundle |
 | `Code/Avatar/VrcPhysBoneChain.cs` | The PhysBone simulation |
+| `Code/Avatar/VrcAvatarBundle.cs`, `VrcAvatarBuilder.cs` | Read an avatar bundle and build it in memory |
 | `Assets/shaders/avatar/vrc_toon.shader` | The toon surface shader the materials use |
 
 The rig works on a body that uses the engine's human skeleton (`models/citizen_human/human.vmdl`): your game keeps
 animating that body as it does today, the rig hides it and lays the avatar's skeleton on it every frame.
 
 ```csharp
-var avatar = ResourceLibrary.Get<VrcAvatarDefinition>( "avatars/myavatar/myavatar.vrcav" );
+var definition = ResourceLibrary.Get<VrcAvatarDefinition>( "avatars/myavatar/myavatar.vrcav" );
+var avatar = VrcAvatarBody.From( definition );               // once per avatar, shared by the players who wear it
 var rig = new VrcAvatarRig( avatar, bodyRenderer );          // bodyRenderer: the player's SkinnedModelRenderer
 
 // every frame, at GameObjectSystem.Stage.FinishUpdate, after the engine's own animation (order > 0):
@@ -141,6 +145,18 @@ rig.Destroy();                                               // gives the body b
 
 A complete system (one rig per player, the choice synced over the network, a console command) is in
 [The s&box runtime](Documentation~/sbox-runtime.md).
+
+## One file instead of a folder: bundles and avatar servers
+
+The export can also write the avatar as **one binary bundle** that a game builds in memory, with no file per mesh,
+material and texture and no engine compiler: `-avatarBundle <file>` on the command line. And it can send that bundle
+straight to an **avatar server**, a web service a game uses so that players see each other's avatars without having
+their files: the window's **Avatar server** tab, or `-avatarServer <address>`. Unity is linked to your account on the
+server with a code you type in the game; the exporter never sees a Steam login.
+
+This part is newer than the rest: the bundle and the command-line upload were run with the test avatar against one
+server on the same machine; the window's tab compiles but was not clicked through. The package does not include a
+server. See [The avatar bundle](Documentation~/bundle-format.md) and [Avatar servers](Documentation~/avatar-server.md).
 
 ## Known limits
 
@@ -168,6 +184,8 @@ A complete system (one rig per player, the choice synced over the network, a con
 | [File formats](Documentation~/file-formats.md) | The exported files: the `.vrcav` field by field, the model, the toon material's parameters |
 | [The s&box runtime](Documentation~/sbox-runtime.md) | The rig's API, how a frame goes, a complete avatar system, performance |
 | [Command line](Documentation~/command-line.md) | Batch exports |
+| [The avatar bundle](Documentation~/bundle-format.md) | The one-file format, byte by byte, and how a game builds it |
+| [Avatar servers](Documentation~/avatar-server.md) | Uploading from the window and the command line, what is kept on your machine, the requests |
 | [Troubleshooting](Documentation~/troubleshooting.md) | Symptoms, causes and fixes |
 | [Development](Documentation~/development.md) | Repository layout, building the `.unitypackage`, testing a change, releasing |
 | [Changelog](CHANGELOG.md) | What changed in each version |

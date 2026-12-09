@@ -4,10 +4,13 @@
 /// the same role, the arms are then bent so the hands land on the body's hands, the eyes are held on the body's eyes,
 /// and the PhysBones swing from there.
 ///
-/// The avatar is a scene model of its own, not a renderer component: the engine animates a component every frame, to
-/// its rest pose for a model without a graph, and our pose would then hold only as long as it is written last. Nothing
-/// else writes a scene model of our own. Its bones are written once the frame's animation is final
+/// The avatar is drawn by scene models of its own, not by renderer components: the engine animates a component every
+/// frame, to its rest pose for a model without a graph, and our pose would then hold only as long as it is written last.
+/// Nothing else writes a scene model of our own. Their bones are written once the frame's animation is final
 /// (at Stage.FinishUpdate, after the engine's own pass), the way the engine poses its own first person copies of a body.
+///
+/// An avatar is one skeleton and one or several models (<see cref="VrcAvatarBody"/>): the pose is worked out once, on the
+/// skeleton, and each model takes the bones it has.
 /// </summary>
 public sealed class VrcAvatarRig
 {
@@ -79,9 +82,12 @@ public sealed class VrcAvatarRig
 
 	const float HiddenScale = 0.001f;
 
-	public readonly VrcAvatarDefinition Definition;
+	public readonly VrcAvatarBody Avatar;
+	public readonly VrcAvatarInfo Definition;
 	public readonly SkinnedModelRenderer Body;
-	public readonly SceneModel SceneModel;
+
+	/// <summary>The scene model of each of the avatar's parts.</summary>
+	public readonly SceneModel[] SceneModels;
 
 	readonly int _boneCount;
 	readonly int[] _parents;
@@ -134,20 +140,21 @@ public sealed class VrcAvatarRig
 		public int BodyHand;
 	}
 
-	public bool IsValid => SceneModel.IsValid() && Body.IsValid();
+	public bool IsValid => Body.IsValid() && SceneModels.All( x => x.IsValid() );
 
-	public VrcAvatarRig( VrcAvatarDefinition definition, SkinnedModelRenderer body )
+	public VrcAvatarRig( VrcAvatarBody avatar, SkinnedModelRenderer body )
 	{
-		Definition = definition;
+		Avatar = avatar;
+		Definition = avatar.Info;
 		Body = body;
 
-		SceneModel = new SceneModel( body.Scene.SceneWorld, definition.Model, body.WorldTransform );
-
-		var model = definition.Model;
+		var definition = avatar.Info;
+		var model = avatar;
 		var bodyModel = body.Model;
-		var bones = model.Bones.AllBones;
 
-		_boneCount = bones.Count;
+		SceneModels = avatar.Parts.Select( x => new SceneModel( body.Scene.SceneWorld, x.Model, body.WorldTransform ) ).ToArray();
+
+		_boneCount = avatar.BoneCount;
 		_parents = new int[_boneCount];
 		_bindModel = new Transform[_boneCount];
 		_bindLocal = new Transform[_boneCount];
@@ -159,12 +166,11 @@ public sealed class VrcAvatarRig
 		_underHead = new bool[_boneCount];
 		_chainsAt = new List<VrcPhysBoneChain>[_boneCount];
 
-		// A model's bones come parents first, and it gives each one where it is in the model at rest
+		// The bones come parents first, each with where it is in the model at rest
 		for ( var i = 0; i < _boneCount; i++ )
 		{
-			var bone = bones[i];
-			_parents[i] = bone.Parent?.Index ?? -1;
-			_bindModel[i] = bone.LocalTransform.WithScale( 1f );
+			_parents[i] = avatar.Parents[i];
+			_bindModel[i] = avatar.Bind[i];
 			_bindLocal[i] = _parents[i] < 0 ? _bindModel[i] : _bindModel[_parents[i]].ToLocal( _bindModel[i] );
 			_source[i] = -1;
 			_world[i] = body.WorldTransform.ToWorld( _bindModel[i] );
@@ -177,7 +183,7 @@ public sealed class VrcAvatarRig
 		var bodyOf = new Dictionary<string, int>();
 		foreach ( var (humanoid, boneName) in definition.Bones )
 		{
-			var avatarBone = BoneIndex( model, boneName );
+			var avatarBone = model.BoneIndex( boneName );
 			if ( avatarBone < 0 ) continue;
 
 			var side = humanoid.StartsWith( "Left" ) ? "_L" : humanoid.StartsWith( "Right" ) ? "_R" : "";
@@ -278,12 +284,9 @@ public sealed class VrcAvatarRig
 		BuildPhysBones( model );
 
 		// Lip sync and blinking
-		var morphNames = model.Morphs.Names.ToList();
-		int Morph( string name ) => string.IsNullOrEmpty( name ) ? -1 : morphNames.FindIndex( x => string.Equals( x, name, StringComparison.OrdinalIgnoreCase ) );
-
-		_visemeMorphs = (definition.Visemes ?? new()).Select( Morph ).ToArray();
+		_visemeMorphs = (definition.Visemes ?? new()).Select( model.MorphIndex ).ToArray();
 		_visemeWeights = new float[_visemeMorphs.Length];
-		_blinkMorph = Morph( definition.BlinkMorph );
+		_blinkMorph = model.MorphIndex( definition.BlinkMorph );
 		_nextBlink = Game.Random.Float( 1f, 4f );
 	}
 
@@ -307,7 +310,7 @@ public sealed class VrcAvatarRig
 		return true;
 	}
 
-	void BuildPhysBones( Model model )
+	void BuildPhysBones( VrcAvatarBody model )
 	{
 		if ( Definition.PhysBones is null ) return;
 
@@ -317,10 +320,10 @@ public sealed class VrcAvatarRig
 
 		foreach ( var definition in Definition.PhysBones )
 		{
-			var root = BoneIndex( model, definition.Root );
+			var root = model.BoneIndex( definition.Root );
 			if ( root < 0 || _source[root] >= 0 ) continue;
 
-			var chain = new VrcPhysBoneChain( definition, _parents, _bindLocal, _bindModel, name => BoneIndex( model, name ), taken );
+			var chain = new VrcPhysBoneChain( definition, _parents, _bindLocal, _bindModel, model.BoneIndex, taken );
 			if ( !chain.IsValid ) continue;
 
 			foreach ( var index in definition.Colliders ?? new() )
@@ -328,7 +331,7 @@ public sealed class VrcAvatarRig
 				if ( index < 0 || index >= colliders.Count ) continue;
 
 				var collider = colliders[index];
-				var bone = BoneIndex( model, collider.Bone );
+				var bone = model.BoneIndex( collider.Bone );
 				if ( bone < 0 ) continue;
 
 				// Kept in the bone's own space: the exporter writes them in the model's
@@ -364,20 +367,18 @@ public sealed class VrcAvatarRig
 	public void Update( bool hideHead, bool viewer, bool physBones )
 	{
 		var bodyModel = Body.SceneModel;
-		var sceneModel = SceneModel;
-		if ( !bodyModel.IsValid() || !sceneModel.IsValid() ) return;
+		if ( !bodyModel.IsValid() || !IsValid ) return;
 
 		HideBody();
 		if ( viewer != _viewer )
 		{
 			_viewer = viewer;
-			sceneModel.Tags.Set( "viewer", viewer );
+			foreach ( var sceneModel in SceneModels ) sceneModel.Tags.Set( "viewer", viewer );
 		}
 
 		var bodyTransform = Body.WorldTransform;
 		var scale = bodyTransform.Scale.x * _scale;
 		var root = new Transform( bodyTransform.Position, bodyTransform.Rotation, scale );
-		sceneModel.Transform = root;
 
 		// The body's bones this frame, turned into the avatar's
 		for ( var i = 0; i < _boneCount; i++ )
@@ -429,13 +430,21 @@ public sealed class VrcAvatarRig
 		var bounds = BBox.FromPositionAndSize( root.Position, 8f * scale );
 		for ( var i = 0; i < _boneCount; i++ )
 		{
-			sceneModel.SetBoneWorldTransform( i, _world[i] );
 			if ( !hideHead || !_underHead[i] ) bounds = bounds.AddPoint( _world[i].Position );
 		}
 
-		sceneModel.Bounds = bounds.Grow( 10f * scale );
+		bounds = bounds.Grow( 10f * scale );
 
-		UpdateFace( sceneModel );
+		for ( var p = 0; p < SceneModels.Length; p++ )
+		{
+			var sceneModel = SceneModels[p];
+			var bones = Avatar.Parts[p].Bones;
+			sceneModel.Transform = root;
+			for ( var i = 0; i < bones.Length; i++ ) sceneModel.SetBoneWorldTransform( i, _world[bones[i]] );
+			sceneModel.Bounds = bounds;
+		}
+
+		UpdateFace();
 	}
 
 	/// <summary>
@@ -519,10 +528,20 @@ public sealed class VrcAvatarRig
 		}
 	}
 
-	void UpdateFace( SceneModel sceneModel )
+	/// <summary>
+	/// Sets one of the avatar's morphs on every model that has it.
+	/// </summary>
+	void SetMorph( int morph, float weight )
 	{
-		var morphs = sceneModel.Morphs;
+		for ( var p = 0; p < SceneModels.Length; p++ )
+		{
+			var index = Avatar.Parts[p].Morphs[morph];
+			if ( index >= 0 ) SceneModels[p].Morphs.Set( index, weight, 0f );
+		}
+	}
 
+	void UpdateFace()
+	{
 		if ( _blinkMorph >= 0 )
 		{
 			if ( _nextBlink )
@@ -534,7 +553,7 @@ public sealed class VrcAvatarRig
 			// Shut in a twentieth of a second, open again in a tenth
 			float t = _blinkStarted;
 			var closed = t < 0.05f ? t / 0.05f : t < 0.09f ? 1f : (1f - (t - 0.09f) / 0.1f).Clamp( 0f, 1f );
-			morphs.Set( _blinkMorph, closed, 0f );
+			SetMorph( _blinkMorph, closed );
 		}
 
 		if ( _visemeMorphs.Length == 0 ) return;
@@ -551,7 +570,7 @@ public sealed class VrcAvatarRig
 
 			var wanted = heard is not null && i < heard.Count ? (heard[i] * 1.6f).Clamp( 0f, 1f ) : 0f;
 			_visemeWeights[i] = MathX.Lerp( _visemeWeights[i], wanted, blend );
-			morphs.Set( _visemeMorphs[i], _visemeWeights[i], 0f );
+			SetMorph( _visemeMorphs[i], _visemeWeights[i] );
 		}
 	}
 
@@ -566,6 +585,9 @@ public sealed class VrcAvatarRig
 		}
 
 		_hidden.Clear();
-		if ( SceneModel.IsValid() ) SceneModel.Delete();
+		foreach ( var sceneModel in SceneModels )
+		{
+			if ( sceneModel.IsValid() ) sceneModel.Delete();
+		}
 	}
 }
